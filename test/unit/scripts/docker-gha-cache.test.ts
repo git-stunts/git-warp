@@ -89,10 +89,10 @@ describe('Docker test image layer cache', () => {
     expect(override).toMatch(/\n {6}target: system\n/u);
     expect(dockerfile).toContain('\nFROM node:22-slim AS system\n');
     expect(dockerfile).toContain('\nFROM system AS deps\n');
-    // Both routes install the same dependencies, in the same order, before the source arrives.
+    // Both routes install the same dependencies before the source arrives.
     for (const command of ['npm ci', 'npm --prefix test/fixtures/v20-reader ci --ignore-scripts --no-audit --no-fund']) {
       expect(dockerfile).toContain(`\nRUN ${command}\n`);
-      expect(runner).toContain(`\n    ${command}\n`);
+      expect(runner).toMatch(new RegExp(`\\n {4}${command}(?: &)?\\n`, 'u'));
     }
   });
 

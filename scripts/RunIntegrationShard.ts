@@ -13,7 +13,11 @@ import { coverageRunCompleted } from './coverage-ratchet.ts';
 // runs in the lane test:integration:attachment-bats.
 const INTEGRATION_LANE = 'test/integration';
 const INTEGRATION_LANE_EXCLUDES = ['test/integration/api/content-attachment.test.ts'];
-const WORKERS_PER_SHARD = 3;
+/**
+ * The files start many Git processes. With three workers on a runner of 4 CPUs, one test of 64
+ * writes went over its limit of 60 s (CI run 52807180884).
+ */
+const WORKERS_PER_SHARD = 2;
 /** The directory of the blob reports, from which `npm run test:weights` measures the files again. */
 const REPORT_DIRECTORY = 'integration-shards';
 

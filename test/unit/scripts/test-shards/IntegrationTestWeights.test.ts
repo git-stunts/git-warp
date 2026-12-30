@@ -15,8 +15,8 @@ import TestShardPlan from '../../../../scripts/test-shards/TestShardPlan.ts';
 const LANE_ROOT = 'test/integration';
 const OWN_LANES = new Set(['test/integration/api/content-attachment.test.ts']);
 const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/u;
-const SHARDS = 4;
-const WORKERS_PER_SHARD = 3;
+const SHARDS = 5;
+const WORKERS_PER_SHARD = 2;
 
 function laneFiles(directory: string): string[] {
   return readdirSync(directory).flatMap((name) => {

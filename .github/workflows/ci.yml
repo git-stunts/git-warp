@@ -277,6 +277,7 @@ jobs:
       - name: 'Gate 5f: All twelve v19 acceptance gates'
         if: ${{ !cancelled() && steps.wesley.outcome == 'success' }}
         run: npm run test:v19-acceptance
+      # The test image holds a fresh build of this tree, so the smoke packs it.
       - name: Installed-package public API and attachment consumer gate
         if: ${{ !cancelled() }}
         env:
@@ -292,7 +293,7 @@ jobs:
             done
             shellcheck --rcfile=scripts/upgrade-smoke.shellcheckrc --shell=bash --severity=style --check-sourced scripts/smoke-packed-upgrade.sh
             shfmt -d scripts/smoke-packed-upgrade.sh scripts/SmokeTestDockerEntry.sh
-            bash scripts/smoke-packed-artifact.sh
+            bash scripts/smoke-packed-artifact.sh --prepared-artifacts
           '
 
   type-firewall:
@@ -324,7 +325,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5]
     env:
       GIT_WARP_DOCKER_GHA_CACHE: '1'
       GIT_WARP_DOCKER_SINGLE_RUN: '1'
@@ -345,16 +346,16 @@ jobs:
       - name: Expose the Actions cache to Docker builds
         if: ${{ steps.plan.outputs.mode != 'docs' }}
         uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
-      - name: Integration tests, shard ${{ matrix.shard }} of 4
+      - name: Integration tests, shard ${{ matrix.shard }} of 5
         if: ${{ steps.plan.outputs.mode != 'docs' }}
-        run: npm run test:integration:shard -- ${{ matrix.shard }}/4
+        run: npm run test:integration:shard -- ${{ matrix.shard }}/5
       # npm run test:weights reads the file durations from this report.
       - name: Keep the shard report for the test weights
         if: ${{ steps.plan.outputs.mode != 'docs' }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: integration-shard-${{ github.event.pull_request.head.sha || github.sha }}-${{ matrix.shard }}
-          path: integration-shards/blob-${{ matrix.shard }}-4.json
+          path: integration-shards/blob-${{ matrix.shard }}-5.json
           if-no-files-found: error
           overwrite: true
           retention-days: 1

@@ -46,7 +46,7 @@ async function runCoverageTests(): Promise<void> {
   const baseline = readFileSync(configurationPath, 'utf8');
   const { filter, options } = parseCLI(['vitest', 'run', ...args]);
   const vitest = await createVitest('test', coverageOptions(options, FULL_REPORTERS));
-  logWorkers(INSTRUMENTED_WORKERS);
+  logWorkers(INSTRUMENTED_WORKERS, COVERAGE_PROCESSING_CONCURRENCY);
   try {
     const selected = await vitest.getRelevantTestSpecifications(filter);
     const result = await vitest.start(filter);
@@ -76,9 +76,9 @@ async function runShard(selection: ShardSelection, args: readonly string[]): Pro
     ...base, maxWorkers: WORKERS_PER_SHARD, fileParallelism: true,
     sequence: { ...options.sequence, sequencer: plannedOrderSequencer(shard.moduleIds) },
     reporters: ['default', ['blob', { outputFile: blob }]],
-    coverage: { ...base.coverage, thresholds: { ...base.coverage?.thresholds, lines: NO_THRESHOLD } },
+    coverage: { ...base.coverage, processingConcurrency: WORKERS_PER_SHARD, thresholds: { ...base.coverage?.thresholds, lines: NO_THRESHOLD } },
   });
-  logWorkers(WORKERS_PER_SHARD);
+  logWorkers(WORKERS_PER_SHARD, WORKERS_PER_SHARD);
   const memory = PeakMemory.start();
   try {
     const result = await vitest.start([...shard.moduleIds]);
@@ -142,8 +142,8 @@ function coverageOptions(options: CliOptions, reporter: readonly string[]): CliO
   };
 }
 
-function logWorkers(workers: number): void {
-  console.log(`coverage-tests: instrumented workers=${workers}; processing concurrency=${COVERAGE_PROCESSING_CONCURRENCY}`);
+function logWorkers(workers: number, processing: number): void {
+  console.log(`coverage-tests: instrumented workers=${workers}; processing concurrency=${processing}`);
 }
 
 /** Every selected file reached a terminal result, nothing errored, teardown succeeded and no exit code was set. */

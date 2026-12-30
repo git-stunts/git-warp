@@ -100,7 +100,7 @@ describe('sharded coverage runs', () => {
     const second = run(root, 'shard', '2/2');
     const merged = mergeThroughShell(root);
 
-    expect(first.output).toContain('instrumented workers=3; processing concurrency=1');
+    expect(first.output).toContain('instrumented workers=3; processing concurrency=3');
     expect(first.output).toMatch(/^test-memory: peak \d+\.\d\d GiB of /mu);
     expect(first.output).toContain('shard 1/2 complete (2 of 3 files); zero errors; blob coverage-shards/blob-1-2.json');
     expect(second.output).toContain('shard 2/2 complete (1 of 3 files); zero errors; blob coverage-shards/blob-2-2.json');
@@ -129,15 +129,19 @@ set -euo pipefail
 echo "$*" >> "$ROOT_UNDER_TEST/docker.log"
 case "$1" in
   create) echo merge-container ;;
-  exec) if [[ "$2" == --interactive ]]; then tar -C "$ROOT_UNDER_TEST/container" -xf -; else exit "$MERGE_STATUS"; fi ;;
-  cp) mkdir "$ROOT_UNDER_TEST/coverage" ;;
+  exec)
+    case "$2 $3" in
+      '--interactive merge-container') tar -C "$ROOT_UNDER_TEST/container" -xf - ;;
+      'merge-container node') mkdir "$ROOT_UNDER_TEST/container/coverage"; exit "$MERGE_STATUS" ;;
+      'merge-container tar') tar -C "$ROOT_UNDER_TEST/container" -cf - coverage ;;
+    esac ;;
 esac
 `, { mode: 0o755 });
     spawnSync('git', ['init', '-q'], { cwd: root });
     spawnSync('git', ['add', 'src', 'test', 'package.json', 'vitest.config.ts', 'scripts'], { cwd: root });
     const merge = (status: string) => spawnSync('bash', ['scripts/run-coverage-merge.sh', '2', '--installed-dependencies'], {
       cwd: root, encoding: 'utf8', timeout: RUN_TIMEOUT,
-      env: { ...process.env, PATH: `${join(root, 'bin')}:${process.env['PATH'] ?? ''}`, ROOT_UNDER_TEST: root, MERGE_STATUS: status },
+      env: { ...process.env, PATH: `${join(root, 'bin')}:${process.env['PATH'] ?? ''}`, ROOT_UNDER_TEST: root, MERGE_STATUS: status, RUNNER_ENVIRONMENT: 'self-hosted' },
     });
     const log = () => readFileSync(join(root, 'docker.log'), 'utf8').trim().split('\n');
 
@@ -155,12 +159,14 @@ esac
       'start merge-container',
       'exec --interactive merge-container tar --no-same-owner -C /app -xf -',
       'exec merge-container node scripts/RunCoverageTests.ts merge 2',
-      `cp merge-container:/app/coverage ${root}/`,
+      'exec merge-container tar -C /app -cf - coverage',
       'rm --force merge-container',
     ]);
     for (const path of ['src/value.ts', 'test/unit/one.test.ts', 'node_modules/dependency.js', 'coverage-shards/blob-2-2.json']) {
       expect(existsSync(join(root, 'container', path)), path).toBe(true);
     }
+    expect(existsSync(join(root, 'coverage'))).toBe(true);
+    rmSync(join(root, 'container/coverage'), { recursive: true });
 
     // A failed merge fails the command, hands back no report and still removes the container.
     const failed = merge('1');

@@ -50,10 +50,11 @@ fi
 }
 # The reports name each source by its path in the test image, so the tree goes to /app here too.
 container=$(docker create --init --workdir /app node:22-slim sleep infinity)
-trap 'docker rm --force "$container" >/dev/null' EXIT
+# GitHub deletes a hosted runner with its job, so there is no container to remove.
+if [[ "${RUNNER_ENVIRONMENT:-}" != github-hosted ]]; then trap 'docker rm --force "$container" >/dev/null' EXIT; fi
 docker start "$container" >/dev/null
 cd "$ROOT"
 { git ls-files -z; printf 'node_modules\0'; printf '%s\0' "${expected[@]}"; } \
   | tar --null -T - -cf - | docker exec --interactive "$container" tar --no-same-owner -C /app -xf -
 docker exec "$container" node scripts/RunCoverageTests.ts merge "$count"
-docker cp "$container:/app/coverage" "$ROOT/"
+docker exec "$container" tar -C /app -cf - coverage | tar -xf -

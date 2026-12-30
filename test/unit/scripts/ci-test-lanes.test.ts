@@ -56,9 +56,9 @@ describe('CI Node test lanes', () => {
   });
 
   it('invokes every lane from the workflow and aggregates them as test-node (22)', () => {
-    expect(jobSection('test-integration')).toContain('shard: [1, 2, 3, 4]\n');
-    expect(WORKFLOW).toContain('run: npm run test:integration:shard -- ${{ matrix.shard }}/4');
-    expect(WORKFLOW).toContain('path: integration-shards/blob-${{ matrix.shard }}-4.json');
+    expect(jobSection('test-integration')).toContain('shard: [1, 2, 3, 4, 5]\n');
+    expect(WORKFLOW).toContain('run: npm run test:integration:shard -- ${{ matrix.shard }}/5');
+    expect(WORKFLOW).toContain('path: integration-shards/blob-${{ matrix.shard }}-5.json');
     expect(WORKFLOW).toContain('run: npm run test:integration:attachment-bats');
     expect(WORKFLOW).toContain('name: test-node (22)');
     expect(WORKFLOW).toContain('needs: [changes, test-integration, test-attachment-bats, test-docs-units]');

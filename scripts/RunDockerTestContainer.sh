@@ -194,8 +194,10 @@ install_dependencies() {
   write_deps_context "$scratch/deps-context"
   tar -C "$scratch/deps-context" -cf - . | docker exec -i "$container" tar --no-same-owner -C /app -xf -
   docker exec -i "$container" sh -euf -s <<'EOF_DEPS'
+    npm --prefix test/fixtures/v20-reader ci --ignore-scripts --no-audit --no-fund &
+    reader=$!
     npm ci
-    npm --prefix test/fixtures/v20-reader ci --ignore-scripts --no-audit --no-fund
+    wait "$reader"
     rm -rf /app/scripts /app/patches /app/package.json /app/package-lock.json
     rm -f /app/test/fixtures/v20-reader/package.json /app/test/fixtures/v20-reader/package-lock.json
 EOF_DEPS
@@ -207,12 +209,14 @@ install_source() {
     | docker exec -i "$container" tar --no-same-owner --warning=no-unknown-keyword -C /app -xf -
   docker exec -i "$container" sh -euf -s <<'EOF'
     find /app -path /app/node_modules -prune -o -exec chmod a+rX {} +
-    npm run build --silent
+    npm run build --silent &
+    build=$!
     git init -q
     git config user.email "container@git-warp.local"
     git config user.name "Git Warp Container"
     git add -A
     git commit --allow-empty -m "seed git-warp" >/dev/null
+    wait "$build"
     found=$(mktemp)
     find /app -type f -name HEAD -exec sh -euf -c '
       found=$1; shift
