@@ -31,6 +31,13 @@ pages:
     freshness: release-gated
 
   - path: docs/migrations/v19/README.md
+    title: "v19 Migration Guide"
+    type: how-to
+    audience: operators
+    source: scripts/removed-migration-command.ts
+    freshness: release-gated
+
+  - path: docs/migrations/v19/public-api.md
     title: "v19 Public API Migration Guide"
     type: how-to
     audience: operators

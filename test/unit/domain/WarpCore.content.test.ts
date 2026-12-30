@@ -1,6 +1,6 @@
 import { collectNodeContent, collectEdgeContent } from '../../helpers/CollectAttachmentTestBytes.ts';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import WarpCore from '../../../src/domain/WarpCore.ts';
+import WarpCore from '../../../scripts/v18-to-v19/engine/WarpCore.ts';
 import CryptoPort from '../../../src/ports/CryptoPort.ts';
 import { LIVE_LENS } from '../../../src/domain/types/ExternalizationPolicy.ts';
 import type { EffectPipeline } from '../../../src/domain/services/EffectPipeline.ts';

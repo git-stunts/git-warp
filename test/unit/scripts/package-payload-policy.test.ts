@@ -23,11 +23,8 @@ const REQUIRED_PATHS = Object.freeze([
   'dist/testing.d.ts',
   'dist/bin/git-warp.js',
   'bin/git-warp',
-  'dist/scripts/v18-to-v19/migrate.js',
+  'dist/scripts/removed-migration-command.js',
   'dist/scripts/v20-to-v21/migrate.js',
-  'dist/scripts/formatFailure.js',
-  'dist/scripts/upgrade-v16-to-v17.js',
-  'dist/scripts/migrations/v17.0.0/CheckpointMaterializationMigration.js',
   'scripts/hooks/post-merge.sh',
   'scripts/install-git-warp.sh',
   'scripts/uninstall-git-warp.sh',
@@ -39,9 +36,6 @@ const REQUIRED_PATHS = Object.freeze([
 const OPTIONAL_ALLOWED_PATHS: readonly string[] = Object.freeze([
   'dist/src/RuntimeHelper.js',
   'dist/bin/RuntimeHelper.js',
-  'dist/scripts/migrations/v17.0.0/RuntimeHelper.js',
-  'dist/scripts/v18-to-v19/adapters/RuntimeAdapter.js',
-  'dist/scripts/v18-to-v19/RuntimeCommand.js',
   'dist/scripts/v20-to-v21/V21Migration.js',
   'dist/src/RuntimeHelper.d.ts',
 ]);
@@ -51,11 +45,8 @@ const OPTIONAL_ALLOWED_PATHS: readonly string[] = Object.freeze([
 const EXCLUDED_IMPLEMENTATION_ARTIFACTS: readonly string[] = Object.freeze([
   'dist/bin/git-warp.d.ts',
   'dist/bin/cli/commands/doctor/index.d.ts',
-  'dist/scripts/v18-to-v19/migrate.d.ts',
-  'dist/scripts/v18-to-v19/adapters/RuntimeAdapter.d.ts',
-  'dist/scripts/formatFailure.d.ts',
-  'dist/scripts/upgrade-v16-to-v17.d.ts',
-  'dist/scripts/migrations/v17.0.0/CheckpointMaterializationMigration.d.ts',
+  'dist/scripts/v20-to-v21/migrate.d.ts',
+  'dist/scripts/removed-migration-command.d.ts',
   'dist/bin/cli/commands/doctor/index.js.map',
 ]);
 
@@ -66,7 +57,7 @@ const WITHHELD_DOCUMENTATION_PATHS: readonly string[] = Object.freeze([
   'docs/topics/v19-1-performance-architecture-witness.md',
   'docs/operations/README.md',
   'docs/operations/package-payload.md',
-  'docs/migrations/v19/runtime.md',
+  'docs/migrations/v19/public-api.md',
   'docs/ANTI_SLUDGE_POLICY.md',
 ]);
 
@@ -135,8 +126,9 @@ describe('package payload policy', () => {
     const paths = [
       ...REQUIRED_PATHS.slice(1),
       'dist/scripts/issue-triage-report.js',
-      'dist/scripts/v18-to-v19/performance/RunMigratedReadPerformance.js',
-      'dist/scripts/v18-to-v19/private/UndeclaredMaintainerTool.js',
+      'dist/scripts/v18-to-v19/migrate.js',
+      'dist/scripts/upgrade-v16-to-v17.js',
+      'dist/scripts/v20-to-v21/private/UndeclaredMaintainerTool.js',
     ];
     const assessment = new PackagePayloadPolicy().assess(inventory(paths));
 
@@ -145,10 +137,13 @@ describe('package payload policy', () => {
       'unexpected published path: dist/scripts/issue-triage-report.js'
     );
     expect(assessment.violations).toContain(
-      'unexpected published path: dist/scripts/v18-to-v19/performance/RunMigratedReadPerformance.js'
+      'unexpected published path: dist/scripts/v18-to-v19/migrate.js'
     );
     expect(assessment.violations).toContain(
-      'unexpected published path: dist/scripts/v18-to-v19/private/UndeclaredMaintainerTool.js'
+      'unexpected published path: dist/scripts/upgrade-v16-to-v17.js'
+    );
+    expect(assessment.violations).toContain(
+      'unexpected published path: dist/scripts/v20-to-v21/private/UndeclaredMaintainerTool.js'
     );
     expect(assessment.violations).toContain('required path is missing: package.json');
   });

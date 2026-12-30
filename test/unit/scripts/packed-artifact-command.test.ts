@@ -110,10 +110,9 @@ const VALID_RESULTS = Object.freeze({
   'observe.json': '{"readings":[{"value":"admin","reducerVersion":"observed-remove/node-lww-clear"}],"receipt":{"reducerVersion":"observed-remove/node-lww-clear"}}',
   'doctor-before.json': '{"findings":[{"id":"hooks-installed","code":"HOOKS_MISSING","status":"warn"}]}',
   'doctor-after.json': '{"findings":[{"id":"hooks-installed","code":"HOOKS_OK","status":"ok"}]}',
-  'upgrade.json': '{"dryRun":true,"graphs":[{"graphName":"events","checkpoint":{"status":"already-current"}}]}',
 });
 
-it('accepts complete CLI and migration smoke results', async () => {
+it('accepts complete Warp and CLI smoke results', async () => {
   expect((await check(['results', fixture(VALID_RESULTS)])).stdout).toContain('results PASS');
 });
 
@@ -122,8 +121,6 @@ it.each([
   ['doctor-before.json', '{"findings":[{"id":"other","code":"FAILED","status":"fail"}]}', 'failed checks'],
   ['doctor-before.json', '{"findings":[]}', 'is not HOOKS_MISSING'],
   ['doctor-after.json', '{"findings":[{"id":"hooks-installed","code":"HOOKS_MISSING","status":"warn"}]}', 'is not HOOKS_OK'],
-  ['upgrade.json', '{"dryRun":true,"graphs":[{"graphName":"other","checkpoint":{"status":"already-current"}}]}', 'did not classify'],
-  ['upgrade.json', '{"dryRun":true,"graphs":[{"graphName":"events","checkpoint":{"status":"pending"}}]}', 'did not classify'],
 ])('rejects incorrect smoke evidence in %s', async (path, content, message) => {
   const result = await check(['results', fixture({ ...VALID_RESULTS, [path]: content })]);
   expect(result.stderr).toContain(message);

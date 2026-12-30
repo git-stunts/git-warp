@@ -10,11 +10,8 @@ const REQUIRED_PATHS = Object.freeze([
   ...PUBLIC_PACKAGE_ENTRYPOINTS.flatMap((name) => [`dist/${name}.js`, `dist/${name}.d.ts`]),
   'dist/bin/git-warp.js',
   'bin/git-warp',
-  'dist/scripts/v18-to-v19/migrate.js',
+  'dist/scripts/removed-migration-command.js',
   'dist/scripts/v20-to-v21/migrate.js',
-  'dist/scripts/formatFailure.js',
-  'dist/scripts/upgrade-v16-to-v17.js',
-  'dist/scripts/migrations/v17.0.0/CheckpointMaterializationMigration.js',
   'scripts/hooks/post-merge.sh',
   'scripts/install-git-warp.sh',
   'scripts/uninstall-git-warp.sh',
@@ -28,8 +25,6 @@ const REQUIRED_PATH_SET = new Set(REQUIRED_PATHS);
 const ALLOWED_PREFIXES = Object.freeze([
   'dist/src/',
   'dist/bin/',
-  'dist/scripts/migrations/v17.0.0/',
-  'dist/scripts/v18-to-v19/adapters/',
 ]);
 
 // Repository documentation that is deliberately withheld from the npm
@@ -38,7 +33,6 @@ const ALLOWED_PREFIXES = Object.freeze([
 const WITHHELD_DOCUMENTATION_PATHS = Object.freeze(['CHANGELOG.md']);
 
 const FORBIDDEN_PREFIXES = Object.freeze([
-  'dist/scripts/v18-to-v19/performance/',
   'docs/topics/',
   'docs/operations/',
 ]);
@@ -107,17 +101,15 @@ function isNonJavaScriptImplementationArtifact(path: string): boolean {
   );
 }
 
-const DIRECT_MIGRATION_PREFIXES = Object.freeze(['dist/scripts/v18-to-v19/', 'dist/scripts/v20-to-v21/']);
+const DIRECT_MIGRATION_PREFIX = 'dist/scripts/v20-to-v21/';
 
 /** Admits direct migration modules without admitting additional subtrees. */
 function isDirectMigrationArtifact(path: string): boolean {
-  return DIRECT_MIGRATION_PREFIXES.some((prefix) => {
-    if (!path.startsWith(prefix)) {
-      return false;
-    }
-    const relativePath = path.slice(prefix.length);
-    return !relativePath.includes('/') && relativePath.endsWith('.js');
-  });
+  if (!path.startsWith(DIRECT_MIGRATION_PREFIX)) {
+    return false;
+  }
+  const relativePath = path.slice(DIRECT_MIGRATION_PREFIX.length);
+  return !relativePath.includes('/') && relativePath.endsWith('.js');
 }
 
 /** Checks compressed bytes, unpacked bytes, and entries independently. */

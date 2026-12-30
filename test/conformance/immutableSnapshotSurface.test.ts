@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import WarpCore from '../../src/domain/WarpCore.ts';
+import WarpCore from '../../scripts/v18-to-v19/engine/WarpCore.ts';
 import ImmutableBytes from '../../src/domain/services/snapshot/ImmutableBytes.ts';
 import SnapshotORSet from '../../src/domain/services/snapshot/SnapshotORSet.ts';
 import type { SnapshotPropValue } from '../../src/domain/services/snapshot/SnapshotPropValue.ts';

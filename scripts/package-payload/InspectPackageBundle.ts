@@ -17,15 +17,15 @@ const METADATA = z.object({
   optionalDependencies: z.record(z.string(), z.string()).default({}),
 });
 type PackageMetadata = z.infer<typeof METADATA>;
-const SUPPORTED_COMMAND_ROOTS = ['dist/bin/git-warp.js', 'dist/scripts/upgrade-v16-to-v17.js'];
+const CLI_IMPLEMENTATION = 'dist/bin/git-warp.js';
 const NON_REGISTRY_SPECIFIER = /^(?:file:|link:|workspace:|git(?:\+|:)|https?:|github:)/u;
 const MUTABLE_TAG = /^[a-zA-Z][a-zA-Z0-9._-]*$/u;
 const WILDCARD_RANGE = /(?:\*|(?:^|[.\s~^<>=|])[xX](?=$|[.\s|]))/u;
 
-/** Inspects the real packed tree from supported exports, executables, and legacy commands. */
+/** Inspects the real packed tree from supported exports and executables. */
 export default function inspectPackageBundle(directory: string, inventory: PackagePayloadInventory): string[] {
   const metadata = new PackedArtifactBoundaryAdapter().read(join(directory, 'package.json'), METADATA);
-  const roots = [...SUPPORTED_COMMAND_ROOTS, ...publicRoots(metadata),
+  const roots = [CLI_IMPLEMENTATION, ...publicRoots(metadata),
     ...Object.values(metadata.bin).filter((path) => path.endsWith('.js'))];
   const trace = tracePackageModules(directory, roots, inventory);
   return [...dependencyFindings(metadata, trace), ...trace.findings, ...unreachableFiles(inventory, trace)];

@@ -59,7 +59,7 @@ To learn the graph names, run the `--dry-run` form below with any name. If the r
 
 <!-- v18-to-v19-cli: example dry-run shell -->
 ```bash
-npm exec --package=@git-stunts/git-warp@19.1.0 -- git-warp-v18-to-v19 \
+npm exec --package=@git-stunts/git-warp@20.0.0 -- git-warp-v18-to-v19 \
   --repo "$REPOSITORY" \
   --graph "$GRAPH_NAME" \
   --dry-run
@@ -69,7 +69,7 @@ Run the migration without `--dry-run`. The framed application shows the selected
 
 <!-- v18-to-v19-cli: example promote shell -->
 ```bash
-npm exec --package=@git-stunts/git-warp@19.1.0 -- git-warp-v18-to-v19 \
+npm exec --package=@git-stunts/git-warp@20.0.0 -- git-warp-v18-to-v19 \
   --repo "$REPOSITORY" \
   --graph "$GRAPH_NAME"
 ```
@@ -81,7 +81,7 @@ After a successful cutover, rerun with `--yes --json`. The idempotent verificati
 
 An omitted `checkpointPolicy` now defaults to `{ every: 64 }` in v19.1.0. Use `checkpointPolicy: null` only when disabling automatic checkpoints is a deliberate operating choice.
 
-Keep the recovery refs reported by the command until those checks and a separate retention decision are complete. Do not move writer refs backward or run garbage collection as part of the migration window. The [complete migration guide](../migrations/v19/README.md) explains the Git object rewrite, capacity formula, compare-and-swap promotion, automatic rollback, and recovery topology.
+Keep the recovery refs reported by the command until those checks and a separate retention decision are complete. Do not move writer refs backward or run garbage collection as part of the migration window. Then migrate the graph to v21, as the [v21 guide](../migrations/v21/README.md#start-from-an-older-version) describes. The [complete v19 guide](../migrations/v19/public-api.md) explains the Git object rewrite, capacity formula, compare-and-swap promotion, automatic rollback, and recovery topology.
 
 ## Prepare a bounded basis
 
@@ -112,7 +112,7 @@ A patch with schema 1 is retired. This release does not replay it, and no upgrad
 
 - **The patch is the tip of a writer.** A runtime host refuses when it opens, unless the graph has a current checkpoint. A read through `Warp` refuses at the read.
 - **The patch is behind a newer tip.** The graph opens, because the open reads only the writer tips. The first operation that replays the patch refuses. This applies to a materialization, a read, a write that must fold the history first, a checkpoint build or rebuild, a sync response, a provenance or wormhole read, and a strand read. The refusal comes before the patch content is read, and the operation gives no partial result.
-- **The graph is upgraded from v18.** `git-warp-v18-to-v19` of this release replays the history, so it refuses a graph with a schema 1 patch, also in a dry run. The refs stay as they were.
+- **The graph is upgraded from v18.** `git-warp-v18-to-v19` replays the history, so it refuses a graph with a schema 1 patch, also in a dry run. The refs stay as they were.
 
 The `context` of a replay refusal names the graph, the writer, the Lamport time and the schema of the patch. A materialization from a current checkpoint that covers the patch still works, because it replays only the patches after the checkpoint. A read or write through `Warp` does not use that checkpoint: it folds its own basis, and it refuses unless that basis already covers the patch. `discoverTicks` still lists the patch, because it reads only commit messages.
 
@@ -605,4 +605,4 @@ A new push to a pull request cancels the older CI run of that pull request, and 
 - [CLI](../topics/cli.md)
 - [Git substrate](../topics/git-substrate.md)
 - [Troubleshooting](../topics/troubleshooting.md)
-- [v18-to-v19 migration](../migrations/v19/README.md)
+- [v18-to-v19 migration](../migrations/v19/public-api.md)

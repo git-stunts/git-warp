@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import WarpCore from "../../../src/domain/WarpCore.ts";
+import WarpCore from "../../../scripts/v18-to-v19/engine/WarpCore.ts";
 import SchemaUnsupportedError from "../../../src/domain/errors/SchemaUnsupportedError.ts";
 import { resolveRuntimeHostConstructionOptions } from "../../../src/domain/warp/RuntimeHostBoot.ts";
 import MemoryRuntimeStorageAdapter from "../../../test/helpers/MemoryRuntimeStorageAdapter.ts";

@@ -16,7 +16,7 @@ This page is generated from source code. Do not edit the inventories by hand; ru
 | Surface | Name | Target | Source |
 | --- | --- | --- | --- |
 | npm bin | `git-warp` | `./bin/git-warp` | `package.json#L23` |
-| npm bin | `git-warp-v18-to-v19` | `./dist/scripts/v18-to-v19/migrate.js` | `package.json#L24` |
+| npm bin | `git-warp-v18-to-v19` | `./dist/scripts/removed-migration-command.js` | `package.json#L24` |
 | npm bin | `git-warp-v20-to-v21` | `./dist/scripts/v20-to-v21/migrate.js` | `package.json#L25` |
 | npm export | `.` | `types=./dist/index.d.ts; import=./dist/index.js; default=./dist/index.js` | `package.json#L28` |
 | npm export | `./advanced` | `types=./dist/advanced.d.ts; import=./dist/advanced.js; default=./dist/advanced.js` | `package.json#L33` |

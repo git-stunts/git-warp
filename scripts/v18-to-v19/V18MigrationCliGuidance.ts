@@ -80,7 +80,7 @@ export const V18_MIGRATION_CLI_NOTES: ReadonlyMap<string, string> = new Map([
     'The help text and the command output that the git-warp guides quote come from',
     'the migrator source in the git-warp repository. The repository\'s test suite',
     'runs that source and compares its output with each quoted block. That source',
-    'is not in a published package yet; it ships in the next release. The examples',
+    'is not in a published package: v21 no longer ships the tool. The examples',
     `pin the published \`${V18_MIGRATION_CLI_PACKAGE}\` package, which carries an older`,
     `migrator. The migrator source at tag \`v${PINNED_VERSION}\` differs from the quoted`,
     `blocks in two ways. \`${flags.help.name}\` prints an older, shorter text. The command`,

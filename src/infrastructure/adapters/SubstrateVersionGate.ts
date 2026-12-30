@@ -6,6 +6,7 @@ import {
   REF_PREFIX,
   validateGraphName,
 } from '../../domain/utils/RefLayout.ts';
+import { OLDER_REPOSITORY_MIGRATION } from '../../domain/utils/olderRepositoryMigration.ts';
 import { textDecode, textEncode } from '../../domain/utils/bytes.ts';
 import type CommitMessageCodecPort from '../../ports/CommitMessageCodecPort.ts';
 
@@ -153,8 +154,7 @@ function markerMissing(graphName: string, markerRef: string, evidence: UnmarkedE
 
 function migrationRequired(graphName: string): WarpError {
   return new WarpError(
-    `Timeline '${graphName}' requires the one-shot retained-substrate migration. `
-      + 'Run git-warp-v18-to-v19 before opening it with this runtime.',
+    `Timeline '${graphName}' requires the one-shot retained-substrate migration. ${OLDER_REPOSITORY_MIGRATION}`,
     'E_SUBSTRATE_MIGRATION_REQUIRED',
     { context: { graphName, migration: 'retained-substrate' } },
   );
