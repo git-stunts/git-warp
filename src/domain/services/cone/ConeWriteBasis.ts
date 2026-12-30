@@ -113,7 +113,9 @@ export default class ConeWriteBasis {
    * the events of the versions that this basis holds for the register. They
    * are the register the record holds (its last-writer-wins winner, also when
    * it is a clear or belongs to a removed node) and each concurrent version
-   * that the record keeps. An empty link is a first write. `undefined` means
+   * whose event the record keeps, also when it evicted the value. The write
+   * can race a version it names: its observed frontier decides that, not the
+   * link. An empty link is a first write. `undefined` means
    * that the write did not capture the node's registers, so it records no link.
    */
   nodePropertyPrevious(nodeId: string, key: string): readonly EventId[] | undefined {
@@ -165,7 +167,8 @@ async function observeNode(
 
 /** The events of the versions that `record` holds for the register `key`, in event order. */
 function heldVersions(record: ConeNodeRecord | ConeEdgeRecord, key: string): readonly EventId[] {
-  const events = record.concurrency.register(key).members.map((member) => member.event);
+  const versions = record.concurrency.register(key);
+  const events = [...versions.members, ...versions.evicted.values()].map((version) => version.event);
   const winner = requireAdmittedEvent(record.props.get(key)?.eventId, 'property register');
   return canonicalPreviousEvents(winner === null ? events : [...events, winner]);
 }

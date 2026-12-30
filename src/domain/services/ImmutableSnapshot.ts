@@ -9,7 +9,7 @@
  */
 
 import type ORSet from '../crdt/ORSet.ts';
-import { LWWRegister } from '../crdt/LWW.ts';
+import { type LWWRegister } from '../crdt/LWW.ts';
 import WarpError from '../errors/WarpError.ts';
 import { TickReceipt } from '../types/TickReceipt.ts';
 import ImmutableBytes from './snapshot/ImmutableBytes.ts';
@@ -167,7 +167,7 @@ export function createSnapshotPropertyValues(
 function createLwwRegisterSnapshot(
   source: LWWRegister<PropValue>,
 ): LWWRegister<SnapshotPropValue> {
-  return new LWWRegister(source.eventId, createSnapshotPropValue(source.value), source.cleared);
+  return source.withValue(createSnapshotPropValue(source.value));
 }
 
 export function createSnapshotORSet(value: ORSet): SnapshotORSet {

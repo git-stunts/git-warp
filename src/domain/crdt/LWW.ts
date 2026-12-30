@@ -85,7 +85,7 @@ export class LWWRegister<T> {
   #previous: readonly EventId[] | undefined = undefined;
 
   /**
-   * The events of the versions that this write replaced (#1334). An empty
+   * The events of the versions that the basis of this write held (#1334). An empty
    * array is a first write. `undefined` is a write that recorded no link (an
    * old patch, a clear, or a register that a checkpoint restored): the earlier
    * versions are then found by replay, and the absence proves nothing.

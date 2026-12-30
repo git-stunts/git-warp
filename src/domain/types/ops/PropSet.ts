@@ -37,7 +37,7 @@ export default class PropSet extends Op<'PropSet'> {
   readonly key: string;
   readonly value: unknown; // nosemgrep: ts-no-unknown-outside-adapters -- 0025B
   /**
-   * The events of the versions that this write replaces (#1334), as the
+   * The events of the versions that this write's basis held (#1334), as the
    * optional wire field `previous`. An empty array is a first write. The
    * field is absent, and takes no bytes, when the write records no link (an
    * old patch): its earlier versions are then found by replay.

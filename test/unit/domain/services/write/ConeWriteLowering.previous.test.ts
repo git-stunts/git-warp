@@ -8,6 +8,7 @@ import DotMint from '../../../../../src/domain/crdt/DotMint.ts';
 import { Dot } from '../../../../../src/domain/crdt/Dot.ts';
 import VersionVector from '../../../../../src/domain/crdt/VersionVector.ts';
 import ConeBasis from '../../../../../src/domain/services/cone/ConeBasis.ts';
+import { CONE_CONCURRENT_SET_CAP } from '../../../../../src/domain/services/cone/ConeConcurrentSet.ts';
 import ConeLaneBasis from '../../../../../src/domain/services/cone/ConeLaneBasis.ts';
 import ConeWriteBasis from '../../../../../src/domain/services/cone/ConeWriteBasis.ts';
 import ConeWritePremise from '../../../../../src/domain/services/cone/ConeWritePremise.ts';
@@ -64,13 +65,22 @@ async function lowered(feed: MemoryConeFeed, key: string, writer = 'alice'): Pro
   const lowering = new ConeWriteLowering({
     graph: GRAPH, cone: laneOf(feed),
     content: new ContentStagingAuthority(), crypto: new NodeCryptoAdapter(), writers: new WriterFrontierLimit(WARP_WRITER_LIMIT),
-    openPatch: async () => await Promise.resolve(builder),
+    openPatch: async () => await Promise.resolve(builder), transientHostFailure: () => false,
   });
   const result = await lowering.lower({
     writer, grant: GRANT, sequence: IntentSequence.from(intent.property.set({ subject: 'x', key, value: 'new' })),
   });
   expect(result).toBeInstanceOf(LoweredConeWrite);
   return builder.ops.filter((op): op is NodePropSet => op instanceof NodePropSet);
+}
+
+/** A builder of `alice` that captured `targets` from the lane, and records `observed` heads (all of them by default). */
+async function captured(feed: MemoryConeFeed, targets: ConeWriteTargets, observed?: ConeBasis): Promise<PatchBuilder> {
+  const builder = builderOf('alice');
+  const premise = await laneOf(feed).writePremise();
+  if (!(premise instanceof ConeWritePremise)) { throw new Error('expected a premise'); }
+  await builder.prepareConeWriteBasis(targets, premise, observed ?? premise.from);
+  return builder;
 }
 
 /** A feed where `w1` added `x` and set `x.k = 0`. */
@@ -102,6 +112,18 @@ describe('ConeWriteBasis property previous events', () => {
     const named = basis.nodePropertyPrevious('x', 'k') ?? [];
     expect(named).toHaveLength(2);
     expect(named).toEqual(expect.arrayContaining([eventOf(first, 1), eventOf(rival, 0)]));
+  });
+
+  it('names every concurrent version of a register, also those whose values the record evicted', async () => {
+    const { feed, first } = seeded();
+    const rivals = Array.from({ length: CONE_CONCURRENT_SET_CAP + 2 }, (_, index) => feed.append(`w${String(index + 2)}`, [new NodePropSet('x', 'k', index)]));
+    const cone = laneOf(feed);
+    const basis = await cone.advance();
+    if (!(basis instanceof ConeBasis)) { throw new Error('expected a basis'); }
+    expect((await cone.reader.node(basis.root, 'x')).concurrency.register('k').overflow).toBeGreaterThan(0);
+    const named = (await basisOf(feed, REGISTERS_OF_X)).nodePropertyPrevious('x', 'k') ?? [];
+    expect(named).toHaveLength(rivals.length + 1);
+    expect(named).toEqual(expect.arrayContaining([eventOf(first, 1), ...rivals.map((rival) => eventOf(rival, 0))]));
   });
 
   it('names the winner of an edge register the basis captured', async () => {
@@ -190,14 +212,10 @@ describe('ConeWriteLowering property previous events', () => {
 
   it('writes the link into the wire operation of the built patch', async () => {
     const { feed, first } = seeded();
-    const builder = builderOf('alice');
-    const cone = laneOf(feed);
-    const premise = await cone.writePremise();
-    if (!(premise instanceof ConeWritePremise)) { throw new Error('expected a premise'); }
-    await builder.prepareConeWriteBasis(REGISTERS_OF_X, premise, premise.from);
+    const builder = await captured(feed, REGISTERS_OF_X);
     builder.setProperty('x', 'k', 'new').setProperty('y', 'k', 'new');
-    const [captured, uncaptured] = builder.build().ops;
-    expect(captured).toMatchObject({ type: 'PropSet', node: 'x', previous: [eventOf(first, 1)] });
+    const [inTargets, uncaptured] = builder.build().ops;
+    expect(inTargets).toMatchObject({ type: 'PropSet', node: 'x', previous: [eventOf(first, 1)] });
     expect(uncaptured).toMatchObject({ type: 'PropSet', node: 'y' });
     expect(uncaptured).not.toHaveProperty('previous');
   });
@@ -208,15 +226,31 @@ describe('ConeWriteLowering property previous events', () => {
       new NodeAdd('a', new Dot('w1', 1)), new NodeAdd('b', new Dot('w1', 2)), new EdgeAdd({ ...EDGE, dot: new Dot('w1', 3) }),
       new EdgePropSet({ ...EDGE, key: 'w', value: 1, previous: [] }),
     ]);
-    const builder = builderOf('alice');
-    const premise = await laneOf(feed).writePremise();
-    if (!(premise instanceof ConeWritePremise)) { throw new Error('expected a premise'); }
-    await builder.prepareConeWriteBasis(new ConeWriteTargets({ nodes: [], edges: [EDGE] }), premise, premise.from);
+    const builder = await captured(feed, new ConeWriteTargets({ nodes: [], edges: [EDGE] }));
     builder.setEdgeProperty('a', 'b', 'rel', 'w', 2).setEdgeProperty('a', 'b', 'rel', 'fresh', 3);
     const [replaced, fresh] = builder.ops;
     expect(replaced).toBeInstanceOf(EdgePropSet);
     expect(replaced).toMatchObject({ key: 'w', previous: [eventOf(written, 3)] });
     expect(fresh).toMatchObject({ key: 'fresh', previous: [] });
+  });
+
+  it('names a version that the write races, and still reports the race', async () => {
+    const { feed, first } = seeded();
+    const builder = await captured(feed, REGISTERS_OF_X, ConeBasis.empty());
+    builder.setProperty('x', 'k', 'new');
+    expect(builder.ops[0]).toMatchObject({ previous: [eventOf(first, 1)] });
+    expect(builder.coneWriteRaces().patches).toEqual([{ writer: 'w1', coordinate: first.sha }]);
+  });
+
+  it('links the payload of an entity whose subject the write captured, and not of an allocated subject', async () => {
+    const { feed, first } = seeded();
+    const builder = await captured(feed, REGISTERS_OF_X);
+    builder.addEntity('x', { fresh: 1, k: 2 }).addEntityAuto('note', { k: 1 });
+    const [fresh, replaced, allocated] = builder.ops.filter((op) => op instanceof NodePropSet);
+    expect(fresh).toMatchObject({ node: 'x', key: 'fresh', previous: [] });
+    expect(replaced).toMatchObject({ node: 'x', key: 'k', previous: [eventOf(first, 1)] });
+    expect(allocated).toMatchObject({ key: 'k', value: 1 });
+    expect(allocated).not.toHaveProperty('previous');
   });
 
   it('lowers a property set without the link when the write captured no cone basis', () => {

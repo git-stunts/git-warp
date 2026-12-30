@@ -24,7 +24,7 @@ export default class EdgePropSet extends Op<'EdgePropSet'> {
   readonly key: string;
   readonly value: unknown; // nosemgrep: ts-no-unknown-outside-adapters -- 0025B
   /**
-   * The events of the versions that this write replaces (#1334). An empty
+   * The events of the versions that this write's basis held (#1334). An empty
    * array is a first write. The field is absent when the write records no
    * link (an old patch): its earlier versions are then found by replay.
    */

@@ -12,6 +12,8 @@ import WarpError from '../../../../../src/domain/errors/WarpError.ts';
 import StateSession from '../../../../../src/domain/orset/session/StateSession.ts';
 import TrieGeometry from '../../../../../src/domain/orset/trie/TrieGeometry.ts';
 import { applyWithReceipt } from '../../../../../src/domain/services/JoinReducer.ts';
+import { createImmutableWarpStateSnapshot } from '../../../../../src/domain/services/ImmutableSnapshot.ts';
+import { createStateReaderProjectionState } from '../../../../../src/domain/services/state/StateReaderContext.ts';
 import { ReducerSessionFrame, reducePatchesInSession } from '../../../../../src/domain/services/JoinReducerSession.ts';
 import { lowerCanonicalOp, normalizeRawOp } from '../../../../../src/domain/services/OpNormalizer.ts';
 import WarpState from '../../../../../src/domain/services/state/WarpState.ts';
@@ -122,6 +124,15 @@ describe('property register previous events', () => {
     expect(copied.previous).toEqual([E0]);
     expect(LWWRegister.set(E1, 1).withValue(2).previous).toBeUndefined();
     expect(LWWRegister.clear(E1).withValue(null)).toMatchObject({ cleared: true, value: null });
+  });
+
+  it('keeps the link in an immutable snapshot of the state and in a projection of that snapshot', () => {
+    const state = WarpState.empty();
+    applyWithReceipt(state, patchOf(1, [linked('k', 0, [E0])]), SHA_B);
+    const snapshot = createImmutableWarpStateSnapshot(state);
+    const key = encodePropKey('n', 'k');
+    expect(new Map(snapshot.prop).get(key)?.previous).toEqual([E0]);
+    expect(createStateReaderProjectionState(snapshot).getEncodedProp(key)?.previous).toEqual([E0]);
   });
 
   it('names the version before it, and the winner carries its own link', () => {

@@ -63,20 +63,22 @@ Modern `EventId` validation is unchanged: positive integer Lamport, non-empty wr
 
 ## Previous-version links on property sets
 
-A property set can record the events of the versions that it replaces ([#1334](https://github.com/git-stunts/git-warp/issues/1334)). The link is the optional field `previous` on `PropSet`, `NodePropSet` and `EdgePropSet`. Its value is always an array of `EventId`s in event order, with each event once.
+A property set can record the events of the versions that its captured basis held ([#1334](https://github.com/git-stunts/git-warp/issues/1334)). The link is the optional field `previous` on `PropSet`, `NodePropSet` and `EdgePropSet`. Its value is always an array of `EventId`s in event order, with each event once.
 
 | `previous` | Meaning |
 | --- | --- |
 | Absent | The write recorded no link. An old patch has no field. Find the earlier versions by replay. |
 | `[]` | A first write: the writer's basis held no version of the register. |
-| One event | The write replaces that version. |
-| Two or more events | The writer's basis held concurrent versions, and the write replaces each of them. |
+| One event | The writer's basis held that version. |
+| Two or more events | The writer's basis held concurrent versions. |
 
 An absent link is never a first write, and it is never proof that two writes are concurrent. A reader that needs the earlier versions of a write without a link must replay the patches.
 
-A Warp write records the link when it lowers a property set. The link names the versions that the captured cone basis holds for the register: the register of the record (also when it is a clear, or when its node was removed) and each concurrent version that the record keeps. The link does not name an earlier set of the same key in the same patch, because that event has no patch identity until the patch is committed. A write that captures no cone basis for the register records no link. The node admission payload and node content attachments are such writes.
+A link is not proof that the write superseded a version that it names. The observed frontier of the patch decides that. A property set that reads nothing first records the frontier that its Warp saw when it began to write, and its captured basis can be newer. The write then names a version that it also races, and both values stay visible.
 
-On the patch wire, an operation without a link has no `previous` field and its bytes do not change. Each event of a link is a record of `lamport`, `writerId`, `patchSha` and `opIndex`. The patch reader refuses a `previous` value that is not an array of such records. A reader from before this change ignores the field.
+A Warp write records the link when it lowers a property set. The link names the versions that the captured cone basis holds for the register: the register of the record (also when it is a clear, or when its node was removed) and each concurrent version whose event the record keeps, also when the record evicted its value. The link does not name an earlier set of the same key in the same patch, because that event has no patch identity until the patch is committed. A write that captures no cone basis for the register records no link. Node content attachments and the payload of an entity with an allocated subject are such writes. A property clear has no link, so a reader that reaches a clear must replay.
+
+On the patch wire, an operation without a link has no `previous` field and its bytes do not change. Each event of a link is a record of `lamport`, `writerId`, `patchSha` and `opIndex`. The patch reader refuses a `previous` value that is not an array of such records. A reader from before this change ignores the field. A peer from before this change also drops the field when it serves the patch over HTTP sync, so the receiver sees a missing link and not a wrong one. Git transport keeps the patch bytes.
 
 `LWWRegister.previous` keeps the link of the write that the register holds, and the cone fold keeps it in the cone record. A stored register is `[key, event]` when it is a clear and `[key, event, value]` when it is a set without a link. A set with a link adds the link as a fourth entry: an array of `[lamport, writerId, patchSha, opIndex]` tuples. A checkpoint does not store the link, so a register that a checkpoint restores has none.
 

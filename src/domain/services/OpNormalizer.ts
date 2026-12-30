@@ -31,6 +31,7 @@ import PropertyClear from '../types/ops/PropertyClear.ts';
 import ReferenceAttach from '../types/ops/ReferenceAttach.ts';
 import type { CanonicalPatchOp, PatchOp } from '../types/ops/unions.ts';
 import type { OpLike } from './OpLike.ts'; // nosemgrep: ts-no-like-types -- 0025C
+import { hydratePreviousEvents } from '../utils/previousEvents.ts';
 import { isLegacyEdgePropNode, decodeLegacyEdgePropNode, encodeLegacyEdgePropNode } from './KeyCodec.ts';
 
 const RUNTIME_OP_CLASSES = [
@@ -185,7 +186,7 @@ function hydratePropSet(rawOp: OpLike): OpLike { // nosemgrep: ts-no-like-types 
     node: expectString(rawOp.node, rawOp.type, 'node'),
     key: expectString(rawOp.key, rawOp.type, 'key'),
     value: rawOp.value,
-    previous: rawOp.previous,
+    previous: hydratePreviousEvents(rawOp.previous),
   });
 }
 
@@ -193,7 +194,7 @@ function hydrateNodePropSet(rawOp: OpLike): OpLike { // nosemgrep: ts-no-like-ty
   if (!hasNodePropIdentity(rawOp)) {
     return rawOp;
   }
-  return new NodePropSet({ node: rawOp.node, key: rawOp.key, value: rawOp.value, previous: rawOp.previous });
+  return new NodePropSet({ node: rawOp.node, key: rawOp.key, value: rawOp.value, previous: hydratePreviousEvents(rawOp.previous) });
 }
 
 function hydratePropertyClear(rawOp: OpLike): OpLike { // nosemgrep: ts-no-like-types -- 0025C
@@ -213,7 +214,7 @@ function hydrateEdgePropSet(rawOp: OpLike): OpLike { // nosemgrep: ts-no-like-ty
     label: rawOp.label,
     key: rawOp.key,
     value: rawOp.value,
-    previous: rawOp.previous,
+    previous: hydratePreviousEvents(rawOp.previous),
   });
 }
 
