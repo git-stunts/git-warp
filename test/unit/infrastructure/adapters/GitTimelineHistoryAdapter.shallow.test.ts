@@ -255,3 +255,13 @@ it('finds the cut of the writers of one graph for doctor and the coverage anchor
   );
   expect(await scripted({ [SHALLOW]: 'false' }).adapter.writerHistoryCut('todos')).toBeNull();
 });
+
+it('finds no cut for doctor when the repository still holds the parent of the cut commit', async () => {
+  const roots = 'rev-list --max-parents=0 --glob=refs/warp/todos/writers/*';
+  const { adapter, ran } = scripted({
+    [SHALLOW]: 'true\n', [roots]: `${CUT}\n`, [`cat-file -p ${CUT}`]: stored(ABSENT), [HAS]: '',
+    [`rev-list --max-parents=0 ${ABSENT}`]: `${ABSENT}\n`, [`cat-file -p ${ABSENT}`]: stored(),
+  });
+  expect(await adapter.writerHistoryCut('todos')).toBeNull();
+  expect(ran).toContain(`rev-list --max-parents=0 ${ABSENT}`);
+});
