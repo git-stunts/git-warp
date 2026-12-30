@@ -35,6 +35,7 @@ import {
 } from './CheckpointMaterializationPublication.ts';
 import {
   requireCheckpointGraph,
+  decodedCheckpoint,
   requireCurrentCheckpointBundle,
   requireCurrentCheckpointSchema,
   retainedRootHandle,
@@ -217,9 +218,7 @@ export class CborCheckpointStoreAdapter extends CheckpointStorePort {
     checkpointSha: string,
     expectedGraphName?: string,
   ): Promise<CheckpointMetadata> {
-    const metadata = this.#messageCodec.decodeCheckpoint(
-      await this.#history.showNode(checkpointSha),
-    );
+    const metadata = decodedCheckpoint(checkpointSha, this.#messageCodec, await this.#history.showNode(checkpointSha));
     requireCheckpointGraph(checkpointSha, metadata.graph, expectedGraphName);
     requireCurrentCheckpointSchema(checkpointSha, metadata.schema);
     requireCurrentCheckpointBundle(checkpointSha, metadata);
@@ -301,9 +300,7 @@ export class CborCheckpointStoreAdapter extends CheckpointStorePort {
     checkpointSha: string,
     expectedGraphName?: string,
   ): Promise<CheckpointLayout> {
-    const metadata = this.#messageCodec.decodeCheckpoint(
-      await this.#history.showNode(checkpointSha),
-    );
+    const metadata = decodedCheckpoint(checkpointSha, this.#messageCodec, await this.#history.showNode(checkpointSha));
     requireCheckpointGraph(checkpointSha, metadata.graph, expectedGraphName);
     requireCurrentCheckpointSchema(checkpointSha, metadata.schema);
     const bundleHandle = requireCurrentCheckpointBundle(

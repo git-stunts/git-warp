@@ -170,7 +170,7 @@
     "typecheck:test": "tsc --noEmit -p tsconfig.test.json",
     "typecheck:consumer": "tsc --noEmit -p test/type-check/tsconfig.json",
     "typecheck:policy": "node scripts/ts-policy-check.ts",
-    "typecheck:surface": "npm run build --silent && node scripts/check-dts-surface.ts",
+    "typecheck:surface": "npm run build --silent && node scripts/check-dts-surface.ts && node scripts/type-policy/CheckGeneratedDeclarations.ts",
     "ratchet:snapshot": "bash scripts/run-in-docker.sh --snapshot -- sh -c 'node scripts/ratchet-snapshot.ts \"$@\"' --",
     "ratchet:delta": "node scripts/ratchet-delta.ts",
     "test:attachment-memory": "bash scripts/RunAttachmentMemoryWitness.sh",
@@ -215,13 +215,13 @@
     "yaml": "^2.9.0"
   },
   "overrides": {
-    "eslint": { "minimatch": "11.0.10" },
-    "@eslint/config-array": { "minimatch": "11.0.10" },
-    "@typescript-eslint/typescript-estree": { "minimatch": "11.0.10" },
+    "eslint": { "minimatch": "11.0.25" },
+    "@eslint/config-array": { "minimatch": "11.0.25" },
+    "@typescript-eslint/typescript-estree": { "minimatch": "11.0.25" },
     "@vercel/nft": { "glob": "14.0.7" },
-    "@mapbox/node-pre-gyp": { "tar": "8.0.4" },
+    "@mapbox/node-pre-gyp": { "tar": "8.2.3" },
     "markdownlint-cli": {
-      "minimatch": "11.0.10",
+      "minimatch": "11.0.25",
       "js-yaml": "5.4.2",
       "smol-toml": "1.9.0"
     },

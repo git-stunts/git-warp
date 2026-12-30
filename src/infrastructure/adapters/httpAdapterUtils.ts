@@ -27,15 +27,31 @@ export class PayloadTooLargeError extends WarpError {
 export const MAX_BODY_BYTES = 10 * 1024 * 1024;
 
 /**
- * Reads a ReadableStream body with a byte-count limit.
- * Aborts immediately when the limit is exceeded, preventing full buffering.
+ * How many bytes past `MAX_BODY_BYTES` a server reads and discards before it
+ * answers 413. A client that is still sending its body when the server closes
+ * the connection gets a socket reset instead of the 413, so the server reads
+ * the rest of a moderately oversized body first.
+ */
+export const MAX_DISCARDED_BODY_BYTES = MAX_BODY_BYTES;
+
+/**
+ * Reads a ReadableStream body with a byte-count limit. It never buffers more
+ * than `MAX_BODY_BYTES`. An oversized body is read to its end and discarded,
+ * up to `MAX_DISCARDED_BODY_BYTES` more, so the 413 response reaches the
+ * client (#1562). A longer body is cancelled there, and its client can still
+ * see a reset.
+ *
+ * `kept` is the only place that holds body chunks. A caller that passes its own
+ * empty list can read what the server holds while the body streams.
  *
  * Used by BunHttpAdapter and DenoHttpAdapter (which receive Web ReadableStream bodies).
  * NodeHttpAdapter uses its own Node.js stream-based body reading.
  */
-export async function readStreamBody(bodyStream: ReadableStream<Uint8Array>): Promise<Uint8Array | undefined> {
+export async function readStreamBody(
+  bodyStream: ReadableStream<Uint8Array>,
+  kept: Uint8Array[] = [],
+): Promise<Uint8Array | undefined> {
   const reader = bodyStream.getReader();
-  const chunks: Uint8Array[] = [];
   let total = 0;
   for (;;) {
     const result = await reader.read();
@@ -44,19 +60,32 @@ export async function readStreamBody(bodyStream: ReadableStream<Uint8Array>): Pr
     }
     const chunk = result.value;
     total += chunk.byteLength;
-    if (total > MAX_BODY_BYTES) {
+    if (total > MAX_BODY_BYTES + MAX_DISCARDED_BODY_BYTES) {
       await reader.cancel();
       throw new PayloadTooLargeError(total);
     }
-    chunks.push(chunk);
+    retainWithinLimit(kept, chunk, total);
   }
-  return assembleChunks(chunks, total);
+  return assembleChunks(kept, total);
+}
+
+/**
+ * Keeps `chunk` while the body of `total` bytes is within the limit, and drops
+ * every kept chunk once it is not.
+ */
+function retainWithinLimit(kept: Uint8Array[], chunk: Uint8Array, total: number): void {
+  kept.push(chunk);
+  if (total > MAX_BODY_BYTES) { kept.length = 0; }
 }
 
 /**
  * Assembles an array of Uint8Array chunks into a single Uint8Array.
+ * Refuses a body of `total` bytes over the limit, whose chunks were dropped.
  */
 function assembleChunks(chunks: Uint8Array[], total: number): Uint8Array | undefined {
+  if (total > MAX_BODY_BYTES) {
+    throw new PayloadTooLargeError(total);
+  }
   if (total === 0) {
     return undefined;
   }
@@ -110,17 +139,20 @@ export async function toPortRequest(request: Request, peerAddress: string | unde
 }
 
 /**
- * Checks the Content-Length header and throws if it exceeds the limit.
+ * Checks the Content-Length header and throws if it exceeds `limit`.
  */
-function enforceContentLengthLimit(headers: Record<string, string>): void {
+function enforceContentLengthLimit(headers: Record<string, string>, limit: number): void {
   const cl = headers['content-length'];
-  if (cl !== undefined && Number(cl) > MAX_BODY_BYTES) {
+  if (cl !== undefined && Number(cl) > limit) {
     throw new PayloadTooLargeError(Number(cl));
   }
 }
 
 /**
- * Reads the request body if the method allows one.
+ * Reads the request body if the method allows one. A declared length that is
+ * over the limit, but inside the part a server discards, is refused only after
+ * the body is read, for the same reason as in `readStreamBody`. A longer
+ * declared body is refused unread.
  */
 async function readRequestBody(
   request: Request,
@@ -129,9 +161,8 @@ async function readRequestBody(
   if (request.method === 'GET' || request.method === 'HEAD') {
     return undefined;
   }
-  enforceContentLengthLimit(headers);
-  if (request.body) {
-    return await readStreamBody(request.body);
-  }
-  return undefined;
+  enforceContentLengthLimit(headers, MAX_BODY_BYTES + MAX_DISCARDED_BODY_BYTES);
+  const body = request.body ? await readStreamBody(request.body) : undefined;
+  enforceContentLengthLimit(headers, MAX_BODY_BYTES);
+  return body;
 }

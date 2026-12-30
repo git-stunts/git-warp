@@ -159,6 +159,37 @@ describe('doctor command', () => {
     expect(finding).toMatchObject({ code, status });
   });
 
+  it('reports the elapsed time of a check that throws', async () => {
+    mockRuntimeStorage.createRuntimeStorageServices.mockResolvedValue({
+      materializationCacheDiagnostics: {
+        inspectCache: vi.fn().mockImplementation(async () => {
+          // The hook check runs first and leaves the clock at +40 ms.
+          vi.setSystemTime(DOCTOR_NOW_MS + 290);
+          throw new Error('cache unreadable');
+        }),
+      },
+    });
+    createHookInstaller.mockReturnValue({
+      getHookStatus: vi.fn().mockImplementation(async () => {
+        vi.setSystemTime(DOCTOR_NOW_MS + 40);
+        return { installed: true, current: true, hookPath: 'post-merge' };
+      }),
+    });
+
+    const result = await handleDoctor({ options: CLI_OPTIONS });
+    const byId = new Map(result.payload.findings.map((f) => [f.id, f]));
+
+    expect(byId.get('materialization-cache')).toEqual({
+      id: 'materialization-cache',
+      status: 'fail',
+      code: CODES.CHECK_INTERNAL_ERROR,
+      impact: 'data_integrity',
+      message: 'Internal error in materialization-cache: cache unreadable',
+      durationMs: 250,
+    });
+    expect(byId.get('hooks-installed')).toMatchObject({ code: CODES.HOOKS_OK, durationMs: 40 });
+  });
+
   it('produces valid payload for a healthy graph', async () => {
     const result = await handleDoctor({ options: CLI_OPTIONS });
     const payload = result.payload as any;
@@ -231,6 +262,25 @@ describe('doctor command', () => {
     );
     expect(checkpointFinding).toBeDefined();
     expect(checkpointFinding.status).toBe('warn');
+  });
+
+  it.each([null, ''])('takes a writer ref that answers %j as no head when it compares cached coordinates (#1434)', async (reply) => {
+    const cached = {
+      key: 'before-alice', handle: 'bundle:before-alice', status: 'live', retention: 'evictable', expiresAt: null,
+      createdAt: DOCTOR_NOW_ISO, accessedAt: DOCTOR_NOW_ISO, logicalBytes: 1, collectible: true,
+      coordinate: { ceiling: null, frontier: [] }, stateHash: 'state', issue: null,
+    };
+    mockPersistence.readRef.mockResolvedValue(reply);
+    mockRuntimeStorage.createRuntimeStorageServices.mockResolvedValue({
+      materializationCacheDiagnostics: { inspectCache: async () => ({ ...cacheInspection(), entries: [cached] }) },
+    });
+
+    const result = await handleDoctor({ options: CLI_OPTIONS });
+
+    expect(result.payload.findings).toContainEqual(expect.objectContaining({
+      code: CODES.MATERIALIZATION_CACHE_OK, evidence: expect.objectContaining({ staleEntries: [] }),
+    }));
+    expect(result.payload.findings).toContainEqual(expect.objectContaining({ code: CODES.REFS_DANGLING_OBJECT }));
   });
 
   it('sorts findings by status > impact > id', async () => {

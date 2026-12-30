@@ -445,7 +445,8 @@ export interface HttpSyncServerOptions {
    */
   clock: ClockPort;
   /**
-   * Pre-authentication limit for each socket peer address. On by default
+   * Pre-authentication limit for each socket peer: one budget for each IPv4
+   * address and for each IPv6 /64 prefix. On by default
    * with DEFAULT_SYNC_PEER_RATE_LIMIT (a burst of 60 requests, a refill of 10
    * requests per second, at most 4096 tracked peers); it cannot be turned off.
    */

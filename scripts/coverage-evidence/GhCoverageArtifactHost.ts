@@ -22,7 +22,7 @@ const artifactListSchema = z.object({
   })),
 });
 const jobListSchema = z.object({ jobs: z.array(z.object({ name: z.string(), conclusion: z.string().nullable() })) });
-const pullRequestSchema = z.object({ headRefOid: z.string(), baseRefName: z.string() });
+const pullRequestSchema = z.object({ headRefOid: z.string(), baseRefOid: z.string() });
 
 /** Adapts the `gh` CLI, in the repository of the current directory, to `CoverageArtifactHost`. */
 export default class GhCoverageArtifactHost implements CoverageArtifactHost {
@@ -49,8 +49,8 @@ export default class GhCoverageArtifactHost implements CoverageArtifactHost {
   }
 
   pullRequestHead(pullRequest: number): PullRequestHead {
-    const head = this.gh(pullRequestSchema, ['pr', 'view', String(pullRequest), '--json', 'headRefOid,baseRefName']);
-    return new PullRequestHead({ headSha: head.headRefOid, baseRef: head.baseRefName });
+    const head = this.gh(pullRequestSchema, ['pr', 'view', String(pullRequest), '--json', 'headRefOid,baseRefOid']);
+    return new PullRequestHead({ headSha: head.headRefOid, baseSha: head.baseRefOid });
   }
 
   /**

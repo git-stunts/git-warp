@@ -3,7 +3,6 @@ import { retainedEntry, retainedName, type RetainedEntry } from './GitRetainedCo
 import ConeRecordError from '../../domain/errors/ConeRecordError.ts';
 import ConeStoreUnavailableError from '../../domain/errors/ConeStoreUnavailableError.ts';
 import PersistenceError from '../../domain/errors/PersistenceError.ts';
-import WarpError from '../../domain/errors/WarpError.ts';
 import ConeBasis from '../../domain/services/cone/ConeBasis.ts';
 import type ConeBasisHead from '../../domain/services/cone/ConeBasisHead.ts';
 import type { ConeRecord } from '../../domain/services/cone/ConeRecord.ts';
@@ -47,6 +46,7 @@ import GitFastImportTreeScript from './GitFastImportTreeScript.ts';
 import GitFastImportTreeWriter from './GitFastImportTreeWriter.ts';
 import { getExitCode, gitDiagnosticText, type GitPlumbing, toGitError } from './gitErrorClassification.ts';
 import type { GitTreeObjectEntry } from './GitTreeObjectEntry.ts';
+import StoredConePart from './StoredConePart.ts';
 
 /** The history surface the trie needs: session-backed object reads, fast-import and ref compare-and-swap. */
 export type ConeTrieHistory = {
@@ -87,6 +87,10 @@ const GIT_CAS_TREE_PARSE_ERROR = 'TREE_PARSE_ERROR';
 /** Captured bases a clone keeps reachable under its retained ref, most recent first to survive. */
 export const CONE_RETAINED_BASES = 64;
 const RETAINED_DIRECTORY = 'r';
+/** The stored trees a refusal can name. */
+const RECORDS_TRIE_TREE = 'Cone records trie tree';
+const BASIS_TREE = 'Cone basis tree';
+const RETAINED_TREE = 'Retained cone bases tree';
 const RETAIN_ATTEMPTS = 4;
 /** `git cat-file -e` exits 1, and prints nothing, only for an object that is not there. */
 const ABSENT_OBJECT_EXIT_CODE = 1;
@@ -141,7 +145,7 @@ export default class GitConeRecordStoreAdapter extends ConeRecordStorePort {
     this.#records = new ConeRecordCborCodec(options.codec);
     this.#frontiers = new ConeFrontierCborCodec(options.codec);
     this.#witnesses = new ConeWitnessCborCodec(options.codec);
-    this.#trie = new GitConeRecordTrie(async (treeOid) => await trieTreeEntries(this.#history, treeOid));
+    this.#trie = new GitConeRecordTrie(async (treeOid) => await namedTreeEntries(this.#history, treeOid, RECORDS_TRIE_TREE));
     this.#writer = new GitFastImportTreeWriter({ plumbing: this.#history.plumbing, random: options.random });
   }
 
@@ -176,7 +180,7 @@ export default class GitConeRecordStoreAdapter extends ConeRecordStorePort {
     const directory = (await this.#familiesOf(root)).get(FAMILY_DIRECTORIES[family]);
     if (directory === undefined) { return 'complete'; }
     return yield* this.#trie.walkRecords(directory, family, {
-      charge, readRecord: async oid => this.#records.decode(await this.#history.readBlob(oid)),
+      charge, readRecord: async oid => decodedRecord(this.#records, await this.#history.readBlob(oid), { oid }),
     });
   }
 
@@ -311,14 +315,14 @@ export default class GitConeRecordStoreAdapter extends ConeRecordStorePort {
 
   /** The retained bases under a retained-ref tree, oldest first. */
   async #retainedEntries(treeOid: string): Promise<RetainedEntry[]> {
-    const top = await trieTreeEntries(this.#history, treeOid);
+    const top = await namedTreeEntries(this.#history, treeOid, RETAINED_TREE);
     const directory = top.length === 1 ? top[0] : undefined;
     if (directory?.name !== RETAINED_DIRECTORY || directory.type !== 'tree') {
       throw new ConeRecordError('Retained cone bases tree must hold exactly the r directory', {
         code: 'E_CONE_RECORD_CORRUPT', context: { tree: treeOid },
       });
     }
-    return (await trieTreeEntries(this.#history, directory.oid))
+    return (await namedTreeEntries(this.#history, directory.oid, RETAINED_TREE))
       .map(retainedEntry)
       .sort((left, right) => left.sequence - right.sequence);
   }
@@ -374,7 +378,7 @@ export default class GitConeRecordStoreAdapter extends ConeRecordStorePort {
   /** The family directories of a records root, by name; the empty root has none. */
   async #familiesOf(root: ConeRoot): Promise<Map<string, string>> {
     const families = new Map<string, string>();
-    const entries = root.isEmpty() ? [] : await trieTreeEntries(this.#history, root.revision());
+    const entries = root.isEmpty() ? [] : await namedTreeEntries(this.#history, root.revision(), RECORDS_TRIE_TREE);
     for (const entry of entries) {
       if (!ROOT_DIRECTORIES.has(entry.name) || entry.type !== 'tree') {
         throw new ConeRecordError(`Cone records root holds an unknown entry ${entry.name}`, {
@@ -400,7 +404,7 @@ export default class GitConeRecordStoreAdapter extends ConeRecordStorePort {
   }
 
   #decodeRecord(bytes: Uint8Array, key: ConeRecordKey): ConeRecord {
-    const record = decodedRecord(this.#records, bytes, key);
+    const record = decodedRecord(this.#records, bytes, { key: key.toString() });
     if (!record.key().equals(key)) {
       throw new ConeRecordError('Stored cone record does not match its trie path', {
         code: 'E_CONE_RECORD_CORRUPT',
@@ -413,7 +417,7 @@ export default class GitConeRecordStoreAdapter extends ConeRecordStorePort {
   /** The basis a basis tree names; `ref` and `lane` name where it was found, for refusals. */
   async #readBasisTree(revision: string, ref: string, lane: string): Promise<StoredConeBasis> {
     const at: BasisLocation = { ref, lane };
-    const entries = new Map((await this.#history.readTreeObjectEntries(revision)).map((entry) => [entry.name, entry]));
+    const entries = new Map((await namedTreeEntries(this.#history, revision, BASIS_TREE)).map((entry) => [entry.name, entry]));
     await this.#requireLayout(at, entries.get(LAYOUT_ENTRY));
     const frontierOid = frontierBlobOid(entries.get(FRONTIER_ENTRY), at);
     const root = recordsRoot(entries.get(RECORDS_ENTRY), at);
@@ -444,18 +448,9 @@ export default class GitConeRecordStoreAdapter extends ConeRecordStorePort {
   }
 }
 
-/** A stored record that fails to decode is corruption (#1079); a defect stays a defect. */
-function decodedRecord(codec: ConeRecordCborCodec, bytes: Uint8Array, key: ConeRecordKey): ConeRecord {
-  try {
-    return codec.decode(bytes);
-  } catch (error) {
-    if (error instanceof WarpError && !(error instanceof ConeRecordError)) {
-      throw new ConeRecordError(`Stored cone record does not decode: ${error.message}`, {
-        code: 'E_CONE_RECORD_CORRUPT', context: { key: key.toString(), decodeCode: error.code },
-      });
-    }
-    throw error;
-  }
+/** A stored record that does not decode, or that its own class refuses, is corruption (#1079, #1111); a defect stays a defect. */
+function decodedRecord(codec: ConeRecordCborCodec, bytes: Uint8Array, at: Readonly<Record<string, string>>): ConeRecord {
+  return new StoredConePart('Stored cone record does not decode', at).built(() => codec.decode(bytes));
 }
 
 /** Encoded records grouped by family directory, by route; a later record of the same key wins. */
@@ -472,15 +467,19 @@ function byFamily(records: readonly ConeRecord[], codec: ConeRecordCborCodec): M
 }
 
 /**
- * The entries of one tree of the records trie: the records root or any directory below it.
+ * The entries of one stored tree; `name` says which kind of tree a refusal is about.
  * git-cas reports an object that is not a tree as `TREE_PARSE_ERROR`, which is corruption.
  */
-async function trieTreeEntries(history: ConeTrieHistory, treeOid: string): Promise<readonly GitTreeObjectEntry[]> {
+async function namedTreeEntries(
+  history: ConeTrieHistory,
+  treeOid: string,
+  name: string,
+): Promise<readonly GitTreeObjectEntry[]> {
   try {
     return await history.readTreeObjectEntries(treeOid);
   } catch (error) {
     if (readGitCasErrorCode(error) === GIT_CAS_TREE_PARSE_ERROR) {
-      throw new ConeRecordError(`Cone records trie tree ${treeOid} is not a tree`, {
+      throw new ConeRecordError(`${name} ${treeOid} is not a tree`, {
         code: 'E_CONE_RECORD_CORRUPT', context: { tree: treeOid },
       });
     }

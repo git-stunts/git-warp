@@ -16,6 +16,7 @@ import type RuntimeStorageProviderPort from '../../src/ports/RuntimeStorageProvi
 import type TrustChainPort from '../../src/ports/TrustChainPort.ts';
 import type CryptoPort from '../../src/ports/CryptoPort.ts';
 import type HookPathPort from '../../src/ports/HookPathPort.ts';
+import type GitPackDirectory from '../../src/infrastructure/adapters/GitPackDirectory.ts';
 
 import type { Persistence, WarpGraphInstance, CliOptions } from './types.ts';
 
@@ -24,6 +25,7 @@ export type CliStorageBinding = {
   readonly runtimeStorage: RuntimeStorageProviderPort;
   readonly createTrustChain: (crypto: CryptoPort) => TrustChainPort;
   readonly hookPaths: HookPathPort;
+  readonly packs?: GitPackDirectory;
 };
 
 const activeCliStorages = new Set<GitStorage>();
@@ -76,6 +78,7 @@ export function requireCliStorageBinding(
     runtimeStorage: binding.runtimeStorage,
     createTrustChain: binding.createTrustChain,
     hookPaths: binding.hookPaths,
+    ...(binding.coneWrites === undefined ? {} : { packs: binding.coneWrites.packs }),
   };
 }
 

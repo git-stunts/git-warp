@@ -572,6 +572,50 @@ describe('StateSerializer', () => {
     });
   });
 
+  describe('required ports', () => {
+    const missingCodec = { code: 'E_CODEC_REQUIRED' };
+    const missingCrypto = { code: 'E_CRYPTO_REQUIRED' };
+
+    it('requires the codec to serialize and deserialize', () => {
+      const state = createEmptyState();
+      const bytes = serializeState(state, { codec: defaultCodec });
+      const omissions: ReadonlyArray<() => void> = [
+        // @ts-expect-error -- the options object is required
+        () => serializeState(state),
+        // @ts-expect-error -- the codec option is required
+        () => serializeState(state, {}),
+        // @ts-expect-error -- the options object is required
+        () => deserializeState(bytes),
+        // @ts-expect-error -- the codec option is required
+        () => deserializeState(bytes, {}),
+      ];
+
+      for (const omit of omissions) {
+        expect(omit).toThrowError(expect.objectContaining(missingCodec));
+      }
+    });
+
+    it('requires both the crypto and codec ports to hash', async () => {
+      const state = createEmptyState();
+
+      // @ts-expect-error -- the options object is required
+      await expect(computeStateHash(state)).rejects.toMatchObject(missingCrypto);
+      // @ts-expect-error -- the crypto option is required
+      await expect(computeStateHash(state, { codec: defaultCodec })).rejects.toMatchObject(missingCrypto);
+      // @ts-expect-error -- the codec option is required
+      await expect(computeStateHash(state, { crypto })).rejects.toMatchObject(missingCodec);
+    });
+
+    it('keeps the canonical bytes and digest of the empty state', async () => {
+      const state = createEmptyState();
+      const expected = defaultCodec.encode({ nodes: [], edges: [], props: [] });
+
+      expect(serializeState(state, { codec: defaultCodec })).toEqual(expected);
+      expect(await computeStateHash(state, { crypto, codec: defaultCodec }))
+        .toBe(await crypto.hash('sha256', expected));
+    });
+  });
+
   describe('determinism (CRITICAL WARP invariant)', () => {
     it('ORSet add-remove semantics produce consistent hash', async () => {
       // State 1: Add node, then another writer removes it

@@ -100,6 +100,28 @@ describe('buildState — signature verification', () => {
     expect(state.activeKeys.has(KEY_ID_2)).toBe(false);
   });
 
+  it('records malformed and wrong-size signatures as signature verification failures', async () => {
+    const canonical = KEY_ADD_2.signature.sig;
+    const cases = [
+      { sig: canonical.replace(/=+$/, ''), reason: 'Malformed base64 in signature' },
+      {
+        sig: Buffer.from(canonical, 'base64').subarray(0, 63).toString('base64'),
+        reason: 'Ed25519 signature must be 64 bytes, got 63',
+      },
+    ];
+
+    for (const { sig, reason } of cases) {
+      const record = tr({ ...KEY_ADD_2, signature: { alg: 'ed25519', sig } });
+      const state = await buildState([KEY_ADD_1, record], cryptoOptions);
+
+      expect(state.errors).toEqual([
+        { recordId: KEY_ADD_2.recordId, error: `Signature verification failed: ${reason}` },
+      ]);
+      expect(state.activeKeys.has(KEY_ID_1)).toBe(true);
+      expect(state.activeKeys.has(KEY_ID_2)).toBe(false);
+    }
+  });
+
   it('rejects KEY_ADD records with mismatched key fingerprints when verification is enabled', async () => {
     const mismatched = {
       ...KEY_ADD_2,

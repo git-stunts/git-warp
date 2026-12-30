@@ -88,6 +88,8 @@ describe('GitAllocationFloorStoreAdapter (#1021)', () => {
     const records = [
       'not a floor\n',
       'git-warp-allocation-floor\nwriter: alice\ncounter: -1\nhead: -\n',
+      'git-warp-allocation-floor\nwriter: alice\ncounter: 9007199254740992\nhead: -\n',
+      'git-warp-allocation-floor\nwriter: \ncounter: 1\nhead: -\n',
       'git-warp-allocation-floor\nwriter: alice\ncounter: 1\nhead: nope\n',
       'git-warp-allocation-floor\nwriter: alice\ncount: 1\nhead: -\n',
       'git-warp-allocation-floor\nwriter: bob\ncounter: 1\nhead: -\n',

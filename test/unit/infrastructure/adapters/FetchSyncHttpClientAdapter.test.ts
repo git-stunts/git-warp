@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SHARED_SECRET_HMAC_SYNC_AUTH_SCHEME } from '../../../../src/domain/services/sync/SyncAuthService.ts';
 import SyncSecret from '../../../../src/domain/services/sync/SyncSecret.ts';
@@ -318,5 +319,49 @@ describe('FetchSyncHttpClientAdapter response limit (#1135)', () => {
   it.each([0, -1, 1.5, Number.NaN, Number.MAX_SAFE_INTEGER + 1])('refuses a response limit of %s', (maxResponseBytes) => {
     expect(() => new FetchSyncHttpClientAdapter({ maxResponseBytes }))
       .toThrow(expect.objectContaining({ code: 'E_SYNC_CLIENT_OPTION_INVALID' }));
+  });
+});
+
+const SYNC_GUIDE = readFileSync(new URL('../../../../docs/topics/sync.md', import.meta.url), 'utf8');
+
+/** The guide's text from the response-limit heading to the next heading. */
+function responseLimitSection(): string {
+  return SYNC_GUIDE.split('## HTTP sync response limit\n')[1]?.split('\n#')[0] ?? '';
+}
+
+describe('the sync guide describes the response limit at the read boundary (#1371)', () => {
+  it('discards a crossing chunk of any size and does not parse the body', async () => {
+    const accepted = new TextEncoder().encode('not JSON');
+    const crossing = new Uint8Array(LIMIT * 8);
+    const source = new BodySource([accepted, crossing, accepted]);
+    respondWith(new Response(source.stream));
+
+    const result = await exchangeWithLimit();
+
+    // A parsed body would be a decode failure; the crossing chunk is received whole, the next one never.
+    expect({ result, pulledBytes: source.pulledBytes, cancelled: source.cancelled })
+      .toEqual({ result: TOO_LARGE, pulledBytes: accepted.byteLength + crossing.byteLength, cancelled: true });
+  });
+
+  it('receives one whole chunk above the limit when the kept chunks fill it exactly', async () => {
+    const source = new BodySource([new Uint8Array(LIMIT), new Uint8Array(LIMIT / 2), new Uint8Array(LIMIT / 2)]);
+    respondWith(new Response(source.stream));
+
+    const result = await exchangeWithLimit();
+
+    expect({ result, excess: source.pulledBytes - LIMIT }).toEqual({ result: TOO_LARGE, excess: LIMIT / 2 });
+  });
+
+  it.each([
+    { fact: 'the largest excess', text: 'A refused streamed response can pass the limit by up to one chunk, and the platform sets the chunk size' },
+    { fact: 'the Content-Length refusal', text: 'decimal `Content-Length` over the limit, the client refuses the response and reads no chunk of the body' },
+    { fact: 'what the streaming limit bounds', text: 'The limit bounds the body bytes that the client keeps and parses, not the bytes that it receives' },
+    { fact: 'the crossing chunk', text: 'discards that chunk and the chunks that it kept, cancels the body, and parses nothing' },
+  ])('states $fact', ({ text }) => {
+    expect(responseLimitSection()).toContain(text);
+  });
+
+  it('does not claim an upper bound on the bytes read', () => {
+    expect(responseLimitSection()).not.toMatch(/reads at most|bounds the bytes that the client reads/u);
   });
 });

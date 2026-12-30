@@ -8,6 +8,7 @@
  */
 
 export interface ListRefsOptions {
+  /** At most this many refs, an integer from 1 to 10,000,000. Absent or 0 means no bound; any other value is refused. */
   limit?: number;
 }
 
@@ -28,6 +29,8 @@ export default abstract class RefPort {
   /**
    * Lists refs matching a prefix.
    * When `limit` is omitted or 0, all matching refs are returned.
+   * An adapter refuses every other `limit` that is not a supported positive integer, null included,
+   * before it reads the ref store.
    */
   abstract listRefs(_prefix: string, _options?: ListRefsOptions): Promise<string[]>;
 

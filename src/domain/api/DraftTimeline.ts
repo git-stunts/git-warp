@@ -63,7 +63,7 @@ export default class DraftTimeline {
     if (this.#writeDraft === null) {
       throw new WarpError('DraftTimeline was not opened by Timeline.draft', 'E_DRAFT_RUNTIME_UNAVAILABLE');
     }
-    return await this.#writeDraft(IntentSequence.from(intent).input);
+    return await this.#writeDraft(IntentSequence.admit(intent).input);
   }
 }
 

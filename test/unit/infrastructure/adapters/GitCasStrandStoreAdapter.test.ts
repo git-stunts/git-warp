@@ -136,7 +136,7 @@ describe('GitCasStrandStoreAdapter', () => {
       .rejects.toMatchObject({ code: 'E_STRAND_CORRUPT' });
   });
 
-  it('rejects publication identity mismatches and missing descriptor trailers', async () => {
+  it('separates a publication of another graph from other identity mismatches and missing descriptor trailers', async () => {
     const { history, strands } = createFixture();
     const mismatched = await commitDescriptorMessage(history, [
       'warp:strand-descriptor',
@@ -148,6 +148,17 @@ describe('GitCasStrandStoreAdapter', () => {
     await history.updateRef(buildStrandRef('events', DRAFT), mismatched);
 
     await expect(strands.readDescriptor('events', DRAFT))
+      .rejects.toMatchObject({ code: 'E_STRAND_GRAPH_MISMATCH', context: { graphName: 'events', strandId: DRAFT, descriptorGraphName: 'other' } });
+
+    const otherStrand = await commitDescriptorMessage(history, [
+      'warp:strand-descriptor',
+      '',
+      'eg-graph: events',
+      `eg-strand: ${DRAFT}`,
+      'eg-strand-descriptor-handle: unused',
+    ].join('\n'));
+    await history.updateRef(buildStrandRef('events', ALPHA), otherStrand);
+    await expect(strands.readDescriptor('events', ALPHA))
       .rejects.toMatchObject({ code: 'E_STRAND_CORRUPT' });
 
     const malformed = await commitDescriptorMessage(history, 'warp:strand-descriptor');

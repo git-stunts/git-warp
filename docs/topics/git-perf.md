@@ -16,7 +16,7 @@ Do not implement a Git object database in git-warp or git-cas. Do not replace st
 
 The measured design is:
 
-1. git-warp owns causal history semantics and asks git-cas to retain or cache immutable artifacts. git-warp does not manage Git CAS objects, packfiles, or a second artifact cache.
+1. git-warp owns causal history semantics and asks git-cas to retain or cache immutable artifacts. git-warp does not manage Git CAS objects or a second artifact cache. Its only packfile maintenance is a geometric repack past an internal pack-count threshold ([#1041](https://github.com/git-stunts/git-warp/issues/1041)).
 2. git-cas owns long-lived Git object sessions behind its persistence port.
 3. Reads use one persistent `git cat-file --batch-command --buffer` process, bounded request windows, and bounded Git pack mappings.
 4. Bulk writes use a backpressured `git fast-import` session followed by persistent `git mktree --batch` tree construction.
@@ -212,7 +212,7 @@ git-cas already depends on guarded single-ref mutation and a transactional `veri
 4. Graceful cancellation should finish or checkpoint the valid protocol when possible. A hard kill can leave an unreachable `tmp_pack_*` plus a `fast_import_crash_*` report; another run exited before creating either. Doctor must report crash residue when present before repair.
 5. Normal concurrent `git gc` survived in the spike. Concurrent `git gc --prune=now` deleted an active temporary pack and caused checkpoint to fail. Object-write sessions and aggressive maintenance therefore require a shared exclusive lease. External prune-now GC is unsupported while a write session is active.
 6. Checkpoint cadence must be bounded by bytes, object count, and elapsed time. This limits crash residue and maximum pack size without creating one pack per page.
-7. Doctor must report active/abandoned import residue, pack count, pack age, and unreachable bytes. Repair may remove an abandoned temporary pack only when no live writer owns it.
+7. Doctor must report active/abandoned import residue, pack count, pack age, and unreachable bytes. `git warp doctor` reports the pack count against a threshold of 50 packs, and git-warp runs `git repack --geometric=2 -d` after a save that leaves more ([automatic geometric repack](../operations/README.md#automatic-geometric-repack)). Repair may remove an abandoned temporary pack only when no live writer owns it.
 
 Two concurrent fast-import sessions completed without corruption in the spike, but allowing arbitrary parallel sessions creates extra packs and complicates maintenance. Start with one git-cas-owned writer per repository.
 

@@ -97,8 +97,9 @@ export default class MaterializedViewService {
   }
 
   /**
-   * Verifies index integrity by sampling alive nodes and comparing
-   * bitmap neighbor queries against adjacency-based ground truth.
+   * Verifies index integrity against the state. `sampleRate` 1 is a full
+   * verification; a lower rate checks a sample. See `verifyIndex` in
+   * MaterializedViewVerifier for the coverage of each.
    */
   verifyIndex(params: VerifyIndexParams): VerifyResult {
     return verifyIndex(params);

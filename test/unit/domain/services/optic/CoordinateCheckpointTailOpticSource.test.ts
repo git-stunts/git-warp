@@ -176,7 +176,42 @@ describe('CoordinateCheckpointTailOpticSource', () => {
       ).toThrow(WarpError);
     }
   });
+
+  it.each([
+    ['missing', undefined],
+    ['null', null],
+    ['a primitive', 7],
+    ['an empty object', {}],
+  ])('rejects a source that is %s with the domain error', (_label, source) => {
+    expectSourceError(() => Reflect.construct(CoordinateCheckpointTailOpticSource, [
+      { source, checkpointSha: 'checkpoint-sha', frontier: new Map() },
+    ]));
+  });
+
+  it.each(['_codec', '_checkpointStore', '_indexStore'])(
+    'rejects a source whose %s is missing with the domain error',
+    (port) => {
+      for (const value of [undefined, null]) {
+        const source = new TestCheckpointTailOpticSource();
+        Object.defineProperty(source, port, { value });
+
+        expectSourceError(() => new CoordinateCheckpointTailOpticSource({
+          source,
+          checkpointSha: 'checkpoint-sha',
+          frontier: new Map(),
+        }));
+      }
+    },
+  );
 });
+
+function expectSourceError(construct: () => void): void {
+  expect(construct).toThrow(WarpError);
+  expect(construct).toThrow(expect.objectContaining({
+    code: 'E_COORDINATE_CHECKPOINT_TAIL_OPTIC_SOURCE',
+    context: { field: 'source' },
+  }));
+}
 
 async function* emptyBytes(): AsyncIterable<Uint8Array> {
   yield new Uint8Array();

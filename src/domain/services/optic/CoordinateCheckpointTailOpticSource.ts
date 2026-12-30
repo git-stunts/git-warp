@@ -87,14 +87,18 @@ function copyFrontier(frontier: Map<string, string>): Map<string, string> {
   return copy;
 }
 
-function assertSource(source: CheckpointTailOpticSource): void {
-  if (!hasSourceIdentity(source) || !hasSourcePorts(source) || !hasSourceMethods(source)) {
+function assertSource(source: CheckpointTailOpticSource | null | undefined): void {
+  if (!isPresent(source) || !hasSourceIdentity(source) || !hasSourcePorts(source) || !hasSourceMethods(source)) {
     throw new WarpError(
       'Coordinate checkpoint-tail optic source requires a checkpoint-tail source',
       'E_COORDINATE_CHECKPOINT_TAIL_OPTIC_SOURCE',
       { context: { field: 'source' } }
     );
   }
+}
+
+function isPresent<T>(value: T | null | undefined): value is T {
+  return value !== null && value !== undefined;
 }
 
 function hasSourceIdentity(source: CheckpointTailOpticSource): boolean {
@@ -118,7 +122,10 @@ function hasSourceMethods(source: CheckpointTailOpticSource): boolean {
   return methodChecks.every((methodExists) => methodExists);
 }
 
-function hasCheckpointStorePort(store: CheckpointStorePort): boolean {
+function hasCheckpointStorePort(store: CheckpointStorePort | null | undefined): boolean {
+  if (!isPresent(store)) {
+    return false;
+  }
   const methodChecks = [
     typeof store.resolveHead === 'function',
     typeof store.loadBasis === 'function',
@@ -126,7 +133,10 @@ function hasCheckpointStorePort(store: CheckpointStorePort): boolean {
   return methodChecks.every((methodExists) => methodExists);
 }
 
-function hasCodecPort(codec: CodecPort): boolean {
+function hasCodecPort(codec: CodecPort | null | undefined): boolean {
+  if (!isPresent(codec)) {
+    return false;
+  }
   const methodChecks = [
     typeof codec.encode === 'function',
     typeof codec.decode === 'function',
@@ -134,7 +144,10 @@ function hasCodecPort(codec: CodecPort): boolean {
   return methodChecks.every((methodExists) => methodExists);
 }
 
-function hasIndexStorePort(indexStore: IndexStorePort): boolean {
+function hasIndexStorePort(indexStore: IndexStorePort | null | undefined): boolean {
+  if (!isPresent(indexStore)) {
+    return false;
+  }
   const methodChecks = [
     typeof indexStore.openShard === 'function',
     typeof indexStore.decodeShard === 'function',

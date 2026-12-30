@@ -2,18 +2,28 @@ import WarpError from '../errors/WarpError.ts';
 import { checkAborted } from '../utils/cancellation.ts';
 import type Transform from './Transform.ts';
 import type Sink from './Sink.ts';
+import MuxInput from './MuxInput.ts';
+import TeeBranch from './TeeBranch.ts';
+import TeeBuffer from './TeeBuffer.ts';
 
-/** Validates that a source is a valid iterable. */
-function _validateSource(source: unknown): void { // nosemgrep: ts-no-unknown-outside-adapters -- 0025B
+/** Admits only sources that implement the async iteration protocol. */
+function _requireAsyncIterable<T>(source: AsyncIterable<T>): AsyncIterable<T> {
   if (source === null || source === undefined) {
     throw new WarpError('WarpStream requires an async iterable source', 'E_INVALID_SOURCE');
   }
-  const s = source as Record<string | symbol, unknown>; // nosemgrep: ts-no-unknown-outside-adapters -- 0025B
-  const hasAsync = typeof s[Symbol.asyncIterator] === 'function';
-  const hasSync = typeof s[Symbol.iterator] === 'function';
-  if (!hasAsync && !hasSync) {
-    throw new WarpError('WarpStream source must implement Symbol.asyncIterator or Symbol.iterator', 'E_INVALID_SOURCE');
+  if (typeof source[Symbol.asyncIterator] !== 'function') {
+    throw new WarpError(
+      'WarpStream source must implement Symbol.asyncIterator; use WarpStream.from() for a synchronous iterable',
+      'E_INVALID_SOURCE',
+    );
   }
+  return source;
+}
+
+/** Reports whether an iterable implements the async iteration protocol. */
+function _isAsyncIterable<T>(source: AsyncIterable<T> | Iterable<T>): source is AsyncIterable<T> {
+  const candidate: Partial<AsyncIterable<T> & Iterable<T>> = source;
+  return typeof candidate[Symbol.asyncIterator] === 'function';
 }
 
 interface WarpStreamOptions {
@@ -40,10 +50,11 @@ export default class WarpStream<T> {
 
   /**
    * Creates a WarpStream wrapping an async iterable source.
+   *
+   * A synchronous iterable is rejected here; `WarpStream.from()` adapts one.
    */
   constructor(source: AsyncIterable<T>, options?: WarpStreamOptions) {
-    _validateSource(source);
-    this._source = source;
+    this._source = _requireAsyncIterable(source);
     this._signal = options?.signal;
   }
 
@@ -56,13 +67,13 @@ export default class WarpStream<T> {
     if (iterable instanceof WarpStream) {
       return iterable as WarpStream<V>;
     }
-    // Wrap sync iterables as async
-    const src = iterable as unknown as Record<string | symbol, unknown>; // nosemgrep: ts-no-double-cast -- 0025A; nosemgrep: ts-no-unknown-outside-adapters -- 0025B
-    if (typeof src[Symbol.asyncIterator] === 'function') {
-      return new WarpStream(iterable as AsyncIterable<V>, options);
-    }
-    if (typeof src[Symbol.iterator] === 'function') {
-      return new WarpStream(_syncToAsync(iterable as Iterable<V>), options);
+    if (iterable !== null && iterable !== undefined) {
+      if (_isAsyncIterable(iterable)) {
+        return new WarpStream(iterable, options);
+      }
+      if (typeof iterable[Symbol.iterator] === 'function') {
+        return new WarpStream(_syncToAsync(iterable), options);
+      }
     }
     throw new WarpError('WarpStream.from() requires an iterable or async iterable', 'E_INVALID_SOURCE');
   }
@@ -79,6 +90,13 @@ export default class WarpStream<T> {
    *
    * Elements are interleaved in arrival order — whichever source yields
    * next gets emitted next. All sources are consumed concurrently.
+   *
+   * When the merged stream stops early (consumer exit, cancellation, or a
+   * failing source), it closes every unfinished source and waits for each close
+   * before it settles. An async generator closes only after its pull in flight
+   * settles, so the merge waits for that pull too; a source with its own
+   * `return()` method can close at once. A cleanup failure is reported only when
+   * no earlier failure exists.
    */
   static mux<V>(...streams: WarpStream<V>[]): WarpStream<V> {
     if (streams.length === 0) {
@@ -106,16 +124,29 @@ export default class WarpStream<T> {
   /**
    * Splits this stream into two independent branches.
    *
-   * Both branches receive all elements. Elements are buffered for the
-   * slower branch (one element at a time via the pull protocol).
+   * Both branches receive all elements in source order. An element stays
+   * buffered until every active branch has read it.
+   *
+   * A branch retires when its iterator is returned, as `for await` does on an
+   * early exit. Retirement ends the branch and releases its backlog; the other
+   * branch continues. The source closes when the last branch retires.
+   *
+   * The backlog of a branch that is never read grows with the reads of the
+   * other branch, so its owner must retire it. A branch that has a signal, or
+   * that is behind pipe(), cannot retire before its first pull. There is one
+   * exception: a branch that is read directly retires when its first read finds
+   * an abort. A branch behind pipe() or a second tee() does not.
+   *
+   * When the source fails, each branch first delivers its backlog, in order, and
+   * then raises that failure.
    */
   tee(): [WarpStream<T>, WarpStream<T>] {
     const source = this._withCancellation();
-    const [a, b] = _teeImpl(source);
+    const buffer = new TeeBuffer(source);
     const opts: WarpStreamOptions = this._signal !== undefined ? { signal: this._signal } : {};
     return [
-      new WarpStream(a, opts),
-      new WarpStream(b, opts),
+      new WarpStream(new TeeBranch(buffer), opts),
+      new WarpStream(new TeeBranch(buffer), opts),
     ];
   }
 
@@ -124,6 +155,9 @@ export default class WarpStream<T> {
    *
    * Elements are routed to the branch whose key matches the classifier
    * result. Unknown keys are dropped.
+   *
+   * When the source or the classifier fails, each branch first delivers the
+   * elements already routed to it, in order, and then raises that failure.
    *
    * Note: demux eagerly consumes the source. All branches must be
    * consumed to avoid deadlock. Use for bounded fan-out where you know
@@ -221,6 +255,10 @@ function _syncToAsync<T>(iterable: Iterable<T>): AsyncIterable<T> {
         next() {
           return Promise.resolve(iter.next());
         },
+        return() {
+          iter.return?.();
+          return Promise.resolve({ value: undefined, done: true });
+        },
       };
     },
   };
@@ -233,6 +271,11 @@ async function* _empty<T>(): AsyncIterable<T> {
 
 /** Wraps an async iterable with AbortSignal cancellation. */
 async function* _cancelable<T>(source: AsyncIterable<T>, signal: AbortSignal): AsyncIterable<T> {
+  if (signal.aborted && source instanceof TeeBranch) {
+    // A cancelled branch is never pulled, so it cannot retire through the loop.
+    // A cleanup failure does not replace the abort.
+    await Promise.allSettled([source.return()]);
+  }
   checkAborted(signal);
   for await (const item of source) {
     checkAborted(signal);
@@ -242,105 +285,39 @@ async function* _cancelable<T>(source: AsyncIterable<T>, signal: AbortSignal): A
 
 /** Merges multiple async iterables into one, interleaving by arrival order. */
 async function* _muxImpl<T>(streams: WarpStream<T>[]): AsyncIterable<T> {
-  const iterators = streams.map((s) => s[Symbol.asyncIterator]());
-  const pending = new Map<number, Promise<{ index: number; result: IteratorResult<T> }>>();
-
-  // Start initial pull for each iterator
-  for (let i = 0; i < iterators.length; i++) {
-    const iter = iterators[i] as AsyncIterator<T>;
-    pending.set(i, iter.next().then((result) => ({ index: i, result })));
-  }
-
-  while (pending.size > 0) {
-    const { index, result } = await Promise.race(pending.values());
-    if (result.done === true) {
-      pending.delete(index);
-    } else {
-      yield result.value;
-      // Re-arm this iterator for its next value
-      const iter = iterators[index] as AsyncIterator<T>;
-      pending.set(index, iter.next().then((r) => ({ index, result: r })));
+  const inputs: MuxInput<T>[] = [];
+  let failed = false;
+  try {
+    for (const stream of streams) {
+      inputs.push(new MuxInput(stream));
     }
+    let active = inputs;
+    while (active.length > 0) {
+      // race() observes every pull it is given, so a pull that loses and then
+      // rejects during cleanup is not an unhandled rejection.
+      const { input, result } = await Promise.race(active.map((candidate) => candidate.arrival()));
+      if (result.done === true) {
+        active = active.filter((candidate) => candidate !== input);
+      } else {
+        input.release();
+        yield result.value;
+      }
+    }
+  } catch (error) {
+    failed = true;
+    throw error;
+  } finally {
+    await _closeMuxInputs(inputs, failed);
   }
 }
 
-/** Tees an async iterable into two independent branches. */
-function _teeImpl<T>(source: AsyncIterable<T>): [AsyncIterable<T>, AsyncIterable<T>] {
-  const iterator = source[Symbol.asyncIterator]();
-  /** Shared cache of items pulled from source, trimmed from the front. */
-  const cache: T[] = [];
-  /** Offset: the absolute index of cache[0]. */
-  let cacheOffset = 0;
-  let finished = false;
-  let error: Error | null = null;
-  /** In-flight pull to prevent concurrent pulls. */
-  let inflight: Promise<IteratorResult<T>> | null = null;
-  /** Absolute consumed index per branch. */
-  const consumed: [number, number] = [0, 0];
-
-  /** Trims cache entries that both branches have consumed. */
-  function trimCache(): void {
-    const minConsumed = Math.min(consumed[0], consumed[1]);
-    const trimCount = minConsumed - cacheOffset;
-    if (trimCount > 0) {
-      cache.splice(0, trimCount);
-      cacheOffset += trimCount;
-    }
+/** Closes every unfinished input; a cleanup failure never replaces a primary failure. */
+async function _closeMuxInputs<T>(inputs: readonly MuxInput<T>[], failed: boolean): Promise<void> {
+  const closings = inputs.map((input) => input.close());
+  await Promise.allSettled(closings);
+  if (!failed) {
+    await Promise.all(closings);
   }
-
-  /**
-   * Ensures the cache covers absolute index `needed - 1`, or source is done.
-   * Serializes concurrent pulls via the inflight promise.
-   */
-  async function ensureCached(needed: number): Promise<void> {
-    while (cacheOffset + cache.length < needed && !finished && error === null) {
-      if (inflight !== null) {
-        await inflight;
-        continue;
-      }
-      inflight = iterator.next();
-      try {
-        const result = await inflight;
-        if (result.done === true) {
-          finished = true;
-        } else {
-          cache.push(result.value);
-        }
-      } catch (err) {
-        error = err as Error;
-        finished = true;
-      } finally {
-        inflight = null;
-      }
-    }
-  }
-
-  /**
-   * Creates a branch that reads from the shared cache by absolute index.
-   */
-  function makeBranch(branchId: number): AsyncIterable<T> {
-    let index = 0;
-    return {
-      [Symbol.asyncIterator]() {
-        return {
-          async next(): Promise<IteratorResult<T>> {
-            await ensureCached(index + 1);
-            if (error !== null) { throw error; }
-            if (index >= cacheOffset + cache.length) {
-              return { value: undefined as T, done: true };
-            }
-            const value = cache[index - cacheOffset] as T;
-            index++;
-            consumed[branchId] = index;
-            trimCache();
-            return { value, done: false };
-          },
-        };
-      },
-    };
-  }
-
-  return [makeBranch(0), makeBranch(1)];
 }
 
 /** Demuxes an async iterable into named branches. */
@@ -401,12 +378,12 @@ function _demuxImpl<T>(source: AsyncIterable<T>, classify: (item: T) => string, 
               pumpStarted = true;
               void pump();
             }
-            if (pumpError !== null) {
-              return Promise.reject(pumpError);
-            }
             const buffer = buffers.get(key) as T[];
             if (buffer.length > 0) {
               return Promise.resolve({ value: buffer.shift() as T, done: false });
+            }
+            if (pumpError !== null) {
+              return Promise.reject(pumpError);
             }
             if (pumpDone) {
               return Promise.resolve({ value: undefined as T, done: true });
