@@ -96,7 +96,7 @@ git warp repair \
 
 This is an explicit local repair. Patch history remains authoritative; materializations and checkpoints are derived acceleration/evidence structures.
 
-A neighborhood read can also refuse with `E_OPTIC_NO_BOUNDED_BASIS` when a node that was absent at the last checkpoint becomes live again and shows an edge that the checkpoint hides. The error message names that node and this command. A checkpoint lists at most 1,024 hidden edges for one node. When a node with more of them comes back, the reads of that node and of its neighbors refuse, and the message also gives the limit ([#1682](https://github.com/git-stunts/git-warp/issues/1682)). Reads of other nodes answer. The repair, or the next checkpoint, ends the state.
+A neighborhood read can also refuse with `E_OPTIC_NO_BOUNDED_BASIS` when a node that was absent at the last checkpoint becomes live again and shows an edge that the checkpoint hides. The error message names that node and this command. A checkpoint lists at most 1,024 hidden edges for one node. When a node with more of them comes back, the reads of that node and of its neighbors refuse, and the message also gives the limit ([#1682](https://github.com/git-stunts/git-warp/issues/1682)). Reads of other nodes answer, with one exception: a node that is live, and that itself has more than 1,024 hidden edges with such nodes, refuses when any of them comes back. The repair, or the next checkpoint, ends the state.
 
 ## Repair a damaged frontier anchor
 

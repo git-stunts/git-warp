@@ -120,6 +120,12 @@ describe('a bounded neighborhood read after the tail removes an endpoint, on Git
       });
       await write(cwd, 'alice', (patch) => { patch.removeNode('hub'); });
       await (producer === 'rebuild' ? rebuild(cwd) : checkpoint(cwd));
+      await write(cwd, 'bob', (patch) => { patch.addNode('far4'); });
+      await withGitStorageHost(cwd, 'reader', async (host) => {
+        for (const direction of ['in', 'out', 'both'] as const) {
+          expect(await host.worldline().optic().neighborhood('far4').read({ direction })).toMatchObject({ edges: [] });
+        }
+      });
       await write(cwd, 'bob', (patch) => { patch.addNode('hub'); });
       await withGitStorageHost(cwd, 'reader', async (host) => {
         const read = async (node: string) => await host.worldline().optic().neighborhood(node).read({ direction: 'both' });

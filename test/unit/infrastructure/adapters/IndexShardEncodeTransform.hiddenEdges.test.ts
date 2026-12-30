@@ -166,7 +166,7 @@ describe('hidden edge shards (#1663)', () => {
     });
   });
 
-  it.each([[1_100, 34_418, 604], [10_000, 257_174, 2_556], [100_000, 2_507_430, 22_608]])('pins the cost of a hub with %i hidden edges, and what one read loads', { timeout: 60_000 }, (count, total, read) => {
+  it.each([[1_100, 34_547, 733], [10_000, 257_303, 2_685], [100_000, 2_507_561, 22_739]])('pins the cost of a hub with %i hidden edges, and what one read loads', { timeout: 60_000 }, (count, total, read) => {
     const state = createEmptyState();
     for (let index = 0; index < count; index += 1) {
       const node = `node:${String(index).padStart(6, '0')}`;
@@ -174,9 +174,10 @@ describe('hidden edge shards (#1663)', () => {
       applyPatchOp(state, new EdgeAdd({ from: node, to: 'hub', label: 'rel', dot: Dot.create('w', count + index + 1) }), new EventId(1, 'w', 'a'.repeat(40), count + index));
     }
     const sizes = [...encode(HiddenEdgeIndexBuilder.fromState(state).shards).values()].map((bytes) => bytes.length);
-    // A read loads the shard of the hub and the shard of the node that is read.
+    const receipt = encode(NodeLifecycleIndexBuilder.fromState(state).yieldShards()).get(NODE_LIFECYCLE_RECEIPT_PATH)?.length ?? 0;
+    // A read loads the receipt, the shard of the hub and the shard of the node that is read.
     const [first = 0, second = 0] = sizes.sort((left, right) => right - left);
-    expect({ total: sizes.reduce((sum, size) => sum + size, 0), read: first + second }).toEqual({ total, read });
+    expect({ total: sizes.reduce((sum, size) => sum + size, receipt), read: receipt + first + second }).toEqual({ total, read });
   });
 
   it('pins what the hidden edges add to a checkpoint of 10,000 nodes', () => {

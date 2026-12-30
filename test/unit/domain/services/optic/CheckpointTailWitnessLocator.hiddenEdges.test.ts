@@ -10,6 +10,7 @@
 import { describe, expect, it } from 'vitest';
 import { Dot, encodeDot } from '../../../../../src/domain/crdt/Dot.ts';
 import { hiddenEdgeShardPath } from '../../../../../src/domain/services/index/HiddenEdgeShardReader.ts';
+import computeShardKey from '../../../../../src/domain/utils/shardKey.ts';
 import EdgeAdd from '../../../../../src/domain/types/ops/EdgeAdd.ts';
 import NodeAdd from '../../../../../src/domain/types/ops/NodeAdd.ts';
 import NodeRemove from '../../../../../src/domain/types/ops/NodeRemove.ts';
@@ -114,6 +115,39 @@ describe('a tail that adds the absent endpoint of a hidden edge (#1663)', () => 
 
       expect(await tailNeighborhood(both, 'in', options)).toEqual(REFUSED);
       expect(await tailNeighborhood({ ...both, tail: [patch(6, add('gone2', 9))] }, 'in', options)).toEqual(edges());
+    });
+
+    it('answers a live neighbor that the tail adds again while the node over the limit stays absent', async () => {
+      const again = { checkpoint: over, tail: [patch(5, add('far0', 9))] };
+      expect(edgesOf(replay(stepsOf([...over, ...again.tail])), 'far0', 'both')).toEqual([]);
+      for (const direction of ['in', 'out', 'both'] as const) {
+        expect(await tailNeighborhood(again, direction, { ...options, node: 'far0' })).toEqual(edges());
+      }
+      const page = await tailNeighborhoodPage(again, { ...options, node: 'far0', direction: 'both' });
+      expect(page.readIdentity.checkpointIndexShards.map(({ path }) => path)).toContain(`meta_${computeShardKey('far0')}.cbor`);
+
+      const withHub = { checkpoint: over, tail: [...again.tail, patch(6, add('hub', 10))] };
+      expect(await tailNeighborhoodError(withHub, { ...options, node: 'far0' })).toContain('node "hub", which has more hidden edges');
+      expect(await tailNeighborhoodError(withHub, { ...options, node: 'hub' })).toContain('node "hub", which has more hidden edges');
+      expect(await tailNeighborhood(withHub, 'in', { ...options, node: 'gone2' })).toEqual(edges());
+      const withGone = { checkpoint: over, tail: [patch(5, add('gone2', 9)), patch(6, add('hub', 10))] };
+      expect(await tailNeighborhoodError(withGone, { ...options, node: 'hub' })).toContain('node "hub", which has more hidden edges');
+    });
+
+    it('answers a live node over the limit when the tail adds it, or another live one, again', async () => {
+      // `n` and `m` are live, and each joins only absent hubs, with five edges.
+      const joins = ['n', 'm'].flatMap((from, node) => ['a', 'b', 'c', 'd', 'e'].map((label, index) =>
+        new EdgeAdd({ from, to: `hub${String(index)}`, label, dot: Dot.create('A', 100 + node * 10 + index) })));
+      const more = ['w', 'x', 'y', 'z'].flatMap((label, row) => [0, 1, 2, 3, 4].map((index) =>
+        new EdgeAdd({ from: `hub${String(index)}`, to: `far${String(row)}`, label, dot: Dot.create('A', 200 + row * 10 + index) })));
+      const checkpoint = [...over, patch(5, ...joins, ...more)];
+
+      for (const added of ['n', 'm']) {
+        expect(await tailNeighborhood({ checkpoint, tail: [patch(6, add(added, 9))] }, 'in', { ...options, node: 'm' })).toEqual(edges('in m n rel'));
+      }
+      // The answer for `m` depends on `n`, which is live at the checkpoint.
+      const page = await tailNeighborhoodPage({ checkpoint, tail: [patch(6, add('n', 9))] }, { ...options, node: 'm', direction: 'out' });
+      expect(page.readIdentity.checkpointIndexShards.map(({ path }) => path)).toContain(`meta_${computeShardKey('n')}.cbor`);
     });
 
     it('does not read a receipt without the limit as complete', async () => {
