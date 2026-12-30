@@ -100,7 +100,7 @@ describe('sharded coverage runs', () => {
     const second = run(root, 'shard', '2/2');
     const merged = mergeThroughShell(root);
 
-    expect(first.output).toContain('instrumented workers=3; processing concurrency=3');
+    expect(first.output).toContain('instrumented workers=2; processing concurrency=2');
     expect(first.output).toMatch(/^test-memory: peak \d+\.\d\d GiB of /mu);
     expect(first.output).toContain('shard 1/2 complete (2 of 3 files); zero errors; blob coverage-shards/blob-1-2.json');
     expect(second.output).toContain('shard 2/2 complete (1 of 3 files); zero errors; blob coverage-shards/blob-2-2.json');
@@ -232,8 +232,9 @@ esac
   }, CASE_TIMEOUT);
 
   // Oracle: scripts/test-shards/CoverageTestWeights.ts. The runner plans the shards from the
-  // measured file weights, so the slowest file of the table gets a shard to itself beside
-  // three files of the default weight. In path order each shard would run 2 of the 4 files.
+  // measured file weights, so the slowest file of the table gets one of the four workers
+  // to itself, and seven files of the default weight share the other three. In path order each
+  // shard would run 4 of the 8 files.
   it('plans the shards from the measured file weights', () => {
     const root = fixture();
     const [slowest] = [...COVERAGE_TEST_WEIGHTS.entries()]
@@ -243,11 +244,12 @@ esac
     if (slowest === undefined) throw new Error('the coverage weight table names no unit test file');
     mkdirSync(dirname(slowest), { recursive: true });
     writeFileSync(slowest, testOf('four').replace('../../src/value.ts', relative(dirname(slowest), join(root, 'src/value.ts'))));
+    for (const name of ['five', 'six', 'seven', 'eight']) writeFileSync(join(root, `test/unit/${name}.test.ts`), testOf('one'));
 
     const first = run(root, 'shard', '1/2');
 
     expect(first.status, first.output).toBe(0);
-    expect(first.output).toContain('shard 1/2 complete (1 of 4 files); zero errors; blob coverage-shards/blob-1-2.json');
+    expect(first.output).toContain('shard 1/2 complete (3 of 8 files); zero errors; blob coverage-shards/blob-1-2.json');
   }, CASE_TIMEOUT);
 
   it('refuses an invalid shard or merge argument', () => {

@@ -53,7 +53,7 @@ describe('Docker test image layer cache', () => {
       /compose=\(docker compose --progress plain --project-name "\$project" --file "\$ROOT\/docker\/docker-compose\.yml"\)/u,
     );
     const build = runner.indexOf('"${compose[@]}" build test\n');
-    const run = runner.indexOf('"${compose[@]}" run --detach --no-deps --name "$container" test sleep infinity');
+    const run = runner.indexOf('"${compose[@]}" run --detach --no-deps ${mounts[@]+"${mounts[@]}"} --name "$container" test sleep infinity');
     expect(build).toBeGreaterThan(0);
     expect(run).toBeGreaterThan(build);
     expect(runner).not.toContain('"${compose[@]}" run --build');
@@ -73,7 +73,7 @@ describe('Docker test image layer cache', () => {
   // Oracle: git-stunts/git-warp#1662, CI run 52802256970. When package.json changed, Docker took 20 s to
   // pack node_modules into a layer and 4 to 10 s to unpack the image, in each of 12 jobs. A job that starts
   // one container needs no image of its tree, so it does the steps of the later stages in the container.
-  it('installs the dependencies in the container of a job that starts only one', () => {
+  it('installs and builds beside the image build in a job that starts only one container', () => {
     const jobs = repositoryText(CI_WORKFLOW).split(/^ {2}(?=[a-z0-9-]+:\n)/mu)
       .filter((job) => job.includes("GIT_WARP_DOCKER_GHA_CACHE: '1'"));
     const singleRun = jobs.filter((job) => job.includes("      GIT_WARP_DOCKER_SINGLE_RUN: '1'\n")).map((job) => job.slice(0, job.indexOf(':')));
@@ -85,7 +85,10 @@ describe('Docker test image layer cache', () => {
     expect(jobs.length - singleRun.length).toBe(1);
     expect(singleRun).toEqual(['test-integration', 'test-attachment-bats', 'test-docs-units', 'coverage-shard']);
     expect(runner).toContain('compose+=(--file "$ROOT/docker/docker-compose.system-stage.yml")');
-    expect(runner).toMatch(/\n {4}install_dependencies\n {4}install_source\n/u);
+    // The tree is ready, and its build has passed, before the test container commits and tests it.
+    expect(runner).toContain('\n    prepare_tree &\n    preparation_pid=$!\n');
+    expect(runner).toContain('\n  install_dependencies "$preparation"\n  build_source "$preparation"\n');
+    expect(runner).toContain('\n    wait "$preparation_pid"\n    commit_source\n');
     expect(override).toMatch(/\n {6}target: system\n/u);
     expect(dockerfile).toContain('\nFROM node:22-slim AS system\n');
     expect(dockerfile).toContain('\nFROM system AS deps\n');

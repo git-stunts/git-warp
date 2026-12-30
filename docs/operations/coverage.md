@@ -36,14 +36,14 @@ A worker that still cannot start within Vitest's deadline remains a failed run. 
 
 ## Sharded coverage runs
 
-CI runs the coverage suite as shards (#1327). Eight shards run at the same time, each on its own runner of 4 CPUs with three instrumented workers:
+CI runs the coverage suite as shards (#1327). Eight shards run at the same time, each on its own runner of 4 CPUs with two instrumented workers:
 
 ```bash
 npm run test:coverage:shard -- 2/8
 npm run test:coverage:merge -- 8
 ```
 
-_Listing 1. One shard of a eight-shard run, and the merge of all eight._
+_Listing 1. One shard of an eight-shard run, and the merge of all eight._
 
 A full run (`npm run test:coverage` or `npm run test:coverage:ci`) keeps one worker. That bound came from a busy host, where four instrumented workers in a container of 2 CPUs did not start within Vitest's deadline (#882, #939). It is not a limit of the tests. A shard prints the largest memory that its processes held, as `test-memory: peak <n> GiB of <n> GiB (<n>%)`. Keep that share below 75%.
 

@@ -18,8 +18,11 @@ const COVERAGE_INCLUDE = [
   'test/integration/application/Runtime.entityAdmissionInventory.integration.test.ts',
 ];
 const INSTRUMENTED_WORKERS = 1;
-/** A shard has a hosted runner of 4 CPUs to itself; a full run can share a container of 2 CPUs (#882). */
-const WORKERS_PER_SHARD = 3;
+/**
+ * A shard has a hosted runner of 4 CPUs to itself; a full run can share a container of 2 CPUs (#882).
+ * With three workers, a test that takes 35 to 47 s went over its limit of 60 s (CI run 52810222763).
+ */
+const WORKERS_PER_SHARD = 2;
 const COVERAGE_PROCESSING_CONCURRENCY = 1;
 const FULL_REPORTERS = ['text', 'html', 'clover', 'json', 'json-summary'];
 /** A shard measures part of the suite; only the merged report applies the threshold. */

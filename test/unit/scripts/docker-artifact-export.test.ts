@@ -203,7 +203,7 @@ exit 73
     expect(readFileSync(join(input.root, 'coverage/report.txt'), 'utf8')).toBe('coverage evidence\n');
     expect(readFileSync(join(input.root, 'vitest.config.ts'), 'utf8')).toBe('baseline\n');
     expect(readFileSync(join(input.directory, 'trace'), 'utf8').trim().split('\n'))
-      .toEqual(['image', 'run', 'exec', 'exec', 'exec', 'stop', 'cp', 'rm']);
+      .toEqual(['image', 'run', 'exec', 'exec', 'exec', 'exec', 'stop', 'cp', 'rm']);
     expect(existsSync(join(input.copied, 'removed'))).toBe(true);
   });
 

@@ -19,6 +19,8 @@ project="git-warp-test-$$"
 container="$project-run"
 scratch=$(mktemp -d)
 created=0
+preparation="$project-prepare"
+preparation_pid=''
 orchestration_started=0
 deps_lock=''
 exec_pid=''
@@ -68,6 +70,11 @@ cleanup() {
     kill "$exec_pid" 2>/dev/null || true
     wait "$exec_pid" 2>/dev/null || true
   fi
+  if [[ -n "$preparation_pid" ]]; then
+    kill "$preparation_pid" 2>/dev/null || true
+    wait "$preparation_pid" 2>/dev/null || true
+    docker rm --force "$preparation" >/dev/null 2>&1 || true
+  fi
   if [[ -n "$deps_lock" ]]; then
     rm -rf "$deps_lock" 2>/dev/null || true
     deps_lock=''
@@ -116,6 +123,7 @@ cleanup() {
       echo 'Failed to clean up Docker test project' >&2
       if [[ "$status" == 0 ]]; then status=1; fi
     }
+    if [[ -n "$preparation_pid" && "${RUNNER_ENVIRONMENT:-}" != github-hosted ]]; then docker volume rm "$project-app" >/dev/null || true; fi
   fi
   rm -rf "$scratch"
   exit "$status"
@@ -189,11 +197,12 @@ write_deps_context() {
   if [[ -d "$context/patches" ]]; then mkdir -p "$target/patches"; cp -R "$context/patches/." "$target/patches/"; fi
 }
 
-# Does the steps of the `deps` stage of docker/Dockerfile.node22-slim in the container.
+# Does the steps of the `deps` stage of docker/Dockerfile.node22-slim in the container $1.
 install_dependencies() {
+  local target=$1
   write_deps_context "$scratch/deps-context"
-  tar -C "$scratch/deps-context" -cf - . | docker exec -i "$container" tar --no-same-owner -C /app -xf -
-  docker exec -i "$container" sh -euf -s <<'EOF_DEPS'
+  tar -C "$scratch/deps-context" -cf - . | docker exec -i "$target" tar --no-same-owner -C /app -xf -
+  docker exec -i "$target" sh -euf -s <<'EOF_DEPS'
     npm --prefix test/fixtures/v20-reader ci --ignore-scripts --no-audit --no-fund &
     reader=$!
     npm ci
@@ -203,20 +212,26 @@ install_dependencies() {
 EOF_DEPS
 }
 
-# Does the steps of the `test` stage of docker/Dockerfile.node22-slim in the container.
-install_source() {
+# The next two do the steps of the `test` stage of docker/Dockerfile.node22-slim.
+# Copies the source to the container $1 and builds the distribution there.
+build_source() {
+  local target=$1
   COPYFILE_DISABLE=1 tar -C "$context" --exclude=node_modules -cf - . 2>/dev/null \
-    | docker exec -i "$container" tar --no-same-owner --warning=no-unknown-keyword -C /app -xf -
-  docker exec -i "$container" sh -euf -s <<'EOF'
+    | docker exec -i "$target" tar --no-same-owner --warning=no-unknown-keyword -C /app -xf -
+  docker exec -i "$target" sh -euf -s <<'EOF_BUILD'
     find /app -path /app/node_modules -prune -o -exec chmod a+rX {} +
-    npm run build --silent &
-    build=$!
+    npm run build --silent
+EOF_BUILD
+}
+
+# Gives the test container's tree a Git repository, and refuses a tree with a Git remote.
+commit_source() {
+  docker exec -i "$container" sh -euf -s <<'EOF'
     git init -q
     git config user.email "container@git-warp.local"
     git config user.name "Git Warp Container"
     git add -A
     git commit --allow-empty -m "seed git-warp" >/dev/null
-    wait "$build"
     found=$(mktemp)
     find /app -type f -name HEAD -exec sh -euf -c '
       found=$1; shift
@@ -234,6 +249,16 @@ install_source() {
     fi
     rm -f "$found"
 EOF
+}
+
+# Installs and builds in the volume that becomes /app of the test container. This needs only
+# Node.js, so it does not wait for the image with the system tools.
+prepare_tree() {
+  docker run --detach --init --name "$preparation" --volume "$project-app:/app" --workdir /app \
+    --env GIT_STUNTS_DOCKER=1 --env PUPPETEER_SKIP_DOWNLOAD=true node:22-slim sleep infinity >/dev/null
+  install_dependencies "$preparation"
+  build_source "$preparation"
+  docker rm --force "$preparation" >/dev/null
 }
 
 ensure_deps_image() {
@@ -273,19 +298,23 @@ if [[ "${GIT_WARP_DOCKER_GHA_CACHE:-0}" == 1 ]]; then
   if [[ "${GIT_WARP_DOCKER_GHA_CACHE_WRITE:-0}" == 1 ]]; then
     compose+=(--file "$ROOT/docker/docker-compose.gha-cache-write.yml")
   fi
-  # A job that starts one container has no use for a test image: it installs the dependencies and
-  # builds in the container, and saves the time that Docker takes to pack them into image layers.
+  # A job that starts one container has no use for a test image. It installs the dependencies and
+  # builds beside the image build, and Docker packs none of the result into image layers.
+  mounts=()
+  orchestration_started=1
   if [[ "${GIT_WARP_DOCKER_SINGLE_RUN:-0}" == 1 ]]; then
     compose+=(--file "$ROOT/docker/docker-compose.system-stage.yml")
+    mounts=(--volume "$project-app:/app")
+    prepare_tree &
+    preparation_pid=$!
   fi
-  orchestration_started=1
   # `run --build` hides the build steps; a separate build prints each step, CACHED or not (#1227).
   "${compose[@]}" build test
-  "${compose[@]}" run --detach --no-deps --name "$container" test sleep infinity >/dev/null
+  "${compose[@]}" run --detach --no-deps ${mounts[@]+"${mounts[@]}"} --name "$container" test sleep infinity >/dev/null
   created=1
-  if [[ "${GIT_WARP_DOCKER_SINGLE_RUN:-0}" == 1 ]]; then
-    install_dependencies
-    install_source
+  if [[ -n "$preparation_pid" ]]; then
+    wait "$preparation_pid"
+    commit_source
   fi
 else
   deps_hash=$(compute_deps_hash)
@@ -293,7 +322,8 @@ else
   ensure_deps_image "$deps_image" "${deps_hash:0:16}"
   docker run --detach --init --name "$container" -e GIT_STUNTS_DOCKER=1 "$deps_image" sleep infinity >/dev/null
   created=1
-  install_source
+  build_source "$container"
+  commit_source
 fi
 if [[ "$source_history" == 1 ]]; then
   # Copy source refs only; graph-data refs and host Git configuration never enter the image.

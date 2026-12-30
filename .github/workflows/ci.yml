@@ -466,7 +466,7 @@ jobs:
         if: ${{ steps.plan.outputs.mode != 'docs' }}
         run: docker compose -f docker/docker-compose.test.yml run --rm test-deno
 
-  # The one unit-suite run: every unit test, with coverage, in 8 shards of three
+  # The one unit-suite run: every unit test, with coverage, in 8 shards of two
   # instrumented workers each. A shard has the 4 CPUs of its runner to itself;
   # the bound of one worker (#882, #939) is for a full run in a small container.
   # Each shard writes a Vitest blob report; coverage-threshold merges the 8
