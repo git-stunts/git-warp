@@ -61,6 +61,11 @@ export function requireEventOrNull(event: EventId | null, field: string): EventI
   return event;
 }
 
+/** The event of the clear that `register` holds; null when it holds a value or nothing. */
+export function registerClearOf(register: LWWRegister<PropValue> | undefined): EventId | null {
+  return register?.cleared === true ? requireAdmittedEvent(register.eventId, 'property register') : null;
+}
+
 /** Narrows a reducer lifecycle event to an admitted EventId; cone state never holds legacy events. */
 export function requireAdmittedEvent(event: EventId | LegacyEventId | undefined, field: string): EventId | null {
   if (event === undefined) {

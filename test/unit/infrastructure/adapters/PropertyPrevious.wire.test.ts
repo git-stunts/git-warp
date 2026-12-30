@@ -3,6 +3,10 @@ import { describe, expect, it } from 'vitest';
 import { LWWRegister } from '../../../../src/domain/crdt/LWW.ts';
 import ConeRecordError from '../../../../src/domain/errors/ConeRecordError.ts';
 import PatchError from '../../../../src/domain/errors/PatchError.ts';
+import ConeConcurrency from '../../../../src/domain/services/cone/ConeConcurrency.ts';
+import ConeConcurrentSet from '../../../../src/domain/services/cone/ConeConcurrentSet.ts';
+import type ConeConcurrentValue from '../../../../src/domain/services/cone/ConeConcurrentValue.ts';
+import ConeOverruledClears from '../../../../src/domain/services/cone/ConeOverruledClears.ts';
 import ConeNodeRecord from '../../../../src/domain/services/cone/ConeNodeRecord.ts';
 import ConeEdgeRecord from '../../../../src/domain/services/cone/ConeEdgeRecord.ts';
 import { encodeEdgeKey } from '../../../../src/domain/services/KeyCodec.ts';
@@ -158,6 +162,29 @@ describe('previous events in cone records', () => {
       ['missing', [3, 'w1', SHA, 0], 1],
       ['null-linked', [9, 'w1', SHA, 0], null, [[1, 'w1', SHA, 0]]],
     ]);
+  });
+
+  it('writes the overruled clears of a register beside its sets, and no field for a register without one (#1669)', () => {
+    const sets = new Map([['k', ConeConcurrentSet.empty<ConeConcurrentValue>()]]);
+    const nested = (concurrency: ConeConcurrency): { c?: unknown } => {
+      const wire = cbor.decode<{ conc: { b: Uint8Array } }>(codec.encode(node.withConcurrency(concurrency)));
+      return cbor.decode<{ c?: unknown }>(wire.conc.b);
+    };
+    const without = new ConeConcurrency({ registers: sets, lifecycle: ConeConcurrentSet.empty() });
+    expect(Object.keys(nested(without)).sort()).toEqual(['l', 'r']);
+    const held = without.withOverruledClears('k', new ConeOverruledClears([event(2), event(1)])).withOverruledClears('m', new ConeOverruledClears(null));
+    expect(nested(held).c).toEqual([['k', [[1, 'w1', SHA, 0], [2, 'w1', SHA, 0]]], ['m', null]]);
+    const decoded = codec.decode(codec.encode(node.withConcurrency(held))) as ConeNodeRecord;
+    expect(decoded.concurrency.equals(held)).toBe(true);
+    expect(decoded.concurrency.overruledClears('m').limitPassed).toBe(true);
+    const without1 = codec.decode(codec.encode(node.withConcurrency(without))) as ConeNodeRecord;
+    expect(without1.concurrency.overruledClears('k').isEmpty()).toBe(true);
+  });
+
+  it.each([['a register with no event', [['k', []]]], ['a register with no name', [['', null]]], ['an event of another shape', [['k', [[1]]]]], ['a value that is no list', 1]])('names %s among stored overruled clears as a corrupt record', (_name, clears) => {
+    const b = cbor.encode({ r: [], l: { m: [], o: [], x: [] }, c: clears });
+    const bytes = cbor.encode({ kind: 'node', id: 'n', adds: [], tombs: [], birth: null, clear: null, props: [], conc: { k: [], l: false, b } });
+    expect(() => (codec.decode(bytes) as ConeNodeRecord).concurrency.overruledClears('k')).toThrowError(expect.objectContaining({ code: 'E_CONE_RECORD_CORRUPT' }));
   });
 
   it('round-trips the register links of an edge record', () => {
