@@ -24,12 +24,12 @@ export const OTHER_COMMIT = 'e'.repeat(40);
 export const ATTEMPT = '1'.padStart(32, '0');
 export const OTHER_ATTEMPT = 'f'.repeat(32);
 
-/** Alice's attempt after `PREDECESSOR`. */
-export function chainedAttemptRecord(): WriteAttemptRecord {
-  const writePremise = new ObservationWritePremise({ intents: new ObservationDigest('b'.repeat(64)), writerId: 'alice', predecessor: PREDECESSOR });
+/** Alice's attempt after `predecessor`. */
+export function chainedAttemptRecord(predecessor: string = PREDECESSOR): WriteAttemptRecord {
+  const writePremise = new ObservationWritePremise({ intents: new ObservationDigest('b'.repeat(64)), writerId: 'alice', predecessor });
   return new WriteAttemptRecord({
     preparation: new ObservationPreparation(new ObservationAttemptId(ATTEMPT), new ObservationBindings({
-      basis: PREDECESSOR, observer: 'writer:alice', question: new ObservationQuestion('q', 1), purpose: 'p',
+      basis: predecessor, observer: 'writer:alice', question: new ObservationQuestion('q', 1), purpose: 'p',
       budget: new ObservationBudget({ records: 1, bytes: 1, work: 1 }), evidence: [],
       dependencies: ObservationDependencyClaim.NONE, writePremise,
     })),

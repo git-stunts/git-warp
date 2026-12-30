@@ -16,7 +16,10 @@ import type { OperationPolicyExecuteOptions } from '../../ports/OperationPolicyP
 export interface GitErrorDetails {
   readonly stderr?: string;
   readonly stdout?: string;
-  readonly code?: number;
+  /** The exit code, or `null` when the process ended without one of its own. */
+  readonly code?: number | null;
+  /** Plumbing stopped the process at its time limit. The code it gives with this is not Git's. */
+  readonly timedOut?: boolean;
 }
 
 /** Shape of errors produced by @git-stunts/plumbing commands. */
@@ -32,17 +35,31 @@ export interface GitError extends Error {
   readonly code?: number | string;
 }
 
+/** How a Git process ended. */
+export interface GitProcessEnd {
+  readonly code?: number | null;
+  readonly stderr?: string;
+  readonly timedOut?: boolean;
+  /** The signal that ended the process, if any. */
+  readonly signal?: string | null;
+  /** Why the process did not start. */
+  readonly error?: Error;
+}
+
 /** Shape of a stream with a collect() method from plumbing. */
 export interface CollectableStream extends AsyncIterable<Uint8Array> {
   collect(opts?: { asString?: boolean; maxBytes?: number }): Promise<Buffer | string>;
-  readonly finished?: Promise<{ readonly code?: number | null; readonly stderr?: string }>;
+  readonly finished?: Promise<GitProcessEnd>;
 }
 
 /** What plumbing reads from the retry policy of a call. Its `CommandRetryPolicy` has this shape. */
 export interface GitCommandRetryPolicy {
   /** How many times plumbing may start the command. */
   readonly maxAttempts: number;
-  /** The budget of all attempts together, in milliseconds. */
+  /**
+   * The retry budget, in milliseconds: no attempt after the first starts once it has passed. It does
+   * not stop a running attempt or change its outcome. 0 means no budget.
+   */
   readonly totalTimeout: number;
   /** The wait before the next attempt, in milliseconds. Plumbing calls it only when an attempt remains. */
   getDelay(_attempt: number): number;
@@ -53,8 +70,13 @@ export interface GitPlumbingExecuteOptions {
   readonly args: string[];
   readonly input?: string | Buffer;
   readonly env?: Readonly<Record<string, string>>;
-  /** Without it, plumbing makes up to three attempts in 30 seconds. */
+  /** Without it, plumbing makes up to three attempts, and starts none after 30 seconds. */
   readonly retryPolicy?: GitCommandRetryPolicy;
+  /**
+   * The time limit of each attempt's process, in milliseconds: an integer from 1 to 2,147,483,647.
+   * Plumbing stops the process at the limit and rejects. Without it, the limit is 120 seconds.
+   */
+  readonly timeout?: number;
 }
 
 /** Options accepted by Git plumbing streaming command execution. */
@@ -112,8 +134,16 @@ const REF_IO_PATTERNS: readonly string[] = [
 // Error inspection helpers
 // ---------------------------------------------------------------------------
 
-/** Extracts the exit code from a Git command error. */
+/** Did the process end without an exit code of its own: at a deadline, by a signal, or because it never started? */
+function endedWithoutExitCode(err: GitError): boolean {
+  return err.details?.timedOut === true || err.details?.code === null;
+}
+
+/** Extracts the exit code that Git itself gave. A process that ended without one answered nothing. */
 export function getExitCode(err: GitError): number | undefined {
+  if (endedWithoutExitCode(err)) {
+    return undefined;
+  }
   const raw = err.details?.code ?? err.exitCode ?? err.code;
   return typeof raw === 'number' ? raw : undefined;
 }
@@ -135,9 +165,15 @@ export function gitDiagnosticText(err: GitError): string {
   return `${stderr} ${stdout}`.trim().toLowerCase();
 }
 
-/** Is the error transient and safe to retry? */
+/**
+ * Is the error transient and safe to retry? A command that ended without an exit code can have done its
+ * work, so it is not run again, whatever it printed (#1041).
+ */
 function isTransientError(error: Error): boolean {
   const gitErr = error as GitError;
+  if (endedWithoutExitCode(gitErr)) {
+    return false;
+  }
   const message = (gitErr.message ?? '').toLowerCase();
   const stderr = (gitErr.details?.stderr ?? '').toLowerCase();
   const searchText = `${message} ${stderr}`;

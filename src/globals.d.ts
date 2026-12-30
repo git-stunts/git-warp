@@ -96,7 +96,7 @@ declare module '@git-stunts/plumbing/errors' {
 }
 
 declare module '@git-stunts/plumbing' {
-  /** The retry strategy of one `execute()` call. `totalTimeout` is in milliseconds. */
+  /** The retry strategy of one `execute()` call. `totalTimeout` is the retry budget in milliseconds; 0 means none. */
   export class CommandRetryPolicy {
     constructor(_options?: { maxAttempts?: number; totalTimeout?: number });
     readonly maxAttempts: number;
@@ -176,7 +176,7 @@ declare module '@git-stunts/plumbing' {
   class Plumbing {
     static createDefault(_options: { cwd: string }): Promise<Plumbing>;
     readonly emptyTree: string;
-    execute(_options: { args: string[]; input?: string | Buffer }): Promise<string>;
+    execute(_options: { args: string[]; input?: string | Buffer; timeout?: number }): Promise<string>;
     executeStream(_options: { args: string[] }): Promise<PlumbingCollectableStream>;
     openCatFileSession(): Promise<GitCatFileSession>;
     openFastImportSession(): Promise<GitFastImportSession>;
