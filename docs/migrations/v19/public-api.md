@@ -16,6 +16,8 @@ v19 replaces the transitional storage- and timeline-shaped facade with one appli
 Write intents. Observe lanes. Keep receipts.
 ```
 
+_Listing 1. The v19 application grammar in three sentences._
+
 ## Upgrade v19 to v20
 
 These instructions apply to `v20.0.0`. The `v19.1.0` package does not provide the restored attachments or the new interpretation described here. The v18-to-v19 migration below remains a separate retained-history rewrite.
@@ -49,6 +51,8 @@ npm exec --package=@git-stunts/git-warp@20.0.0 -- git-warp-v18-to-v19 \
   --dry-run
 ```
 
+_Listing 2. A rehearsal of one graph with the pinned migrator. It cannot change authoritative refs._
+
 When you know the graph name, run the migration once:
 
 <!-- v18-to-v19-cli: example promote literal -->
@@ -57,6 +61,8 @@ npm exec --package=@git-stunts/git-warp@20.0.0 -- git-warp-v18-to-v19 \
   --repo /path/to/repository \
   --graph <graph-name>
 ```
+
+_Listing 3. The migration of one graph, which promotes the result after you confirm._
 
 The command first discovers every graph namespace in the repository. If the requested name does not exist, it stops with `Graph not found` and lists each graph it did find, its version posture, writer count, and ref count.
 
@@ -101,6 +107,8 @@ A separate --dry-run is intentionally disposable and cannot be reused.
 For encrypted stores, set GIT_WARP_MIGRATION_PASSPHRASE in the environment.
 ```
 
+_Listing 4. The migrator's help text: its flags and its default behavior._
+
 ### What the command reports
 
 Each transcript below is the output of the migrator source in this repository; the note under [Command reference](#command-reference) says how the pinned package differs. The transcripts show the bare command name; run it through the pinned `npm exec` form shown above. Every transcript uses a `--dry-run` form, which cannot change authoritative refs, and the normal command reports the same refusals. Paths and graph names are replaced by the same placeholders as the examples above. Errors are written to standard error and exit with status 1.
@@ -113,6 +121,8 @@ $ git-warp-v18-to-v19 --repo /path/to/repository --graph <graph-name> --dry-run
 git-warp-v18-to-v19: Repository not found: /path/to/repository does not exist
 ```
 
+_Listing 5. The refusal when the repository path does not exist._
+
 A repository without any git-warp graph has nothing to migrate:
 
 <!-- v18-to-v19-cli: outcome empty-repository -->
@@ -121,6 +131,8 @@ $ git-warp-v18-to-v19 --repo /path/to/repository --graph <graph-name> --dry-run
 git-warp-v18-to-v19: Graph not found: <graph-name>
 Graphs found: none
 ```
+
+_Listing 6. The refusal when the repository holds no graph._
 
 A name that the repository does not hold stops before migration work and lists every graph that discovery found. In this transcript the repository holds a v18 graph named `orders` and a current graph named `team-notes`; your repository reports its own names. Use one of the listed names in the command that you mean to run:
 
@@ -133,6 +145,8 @@ Graphs found:
   - team-notes — v19 current; 0 writers; 1 ref
 ```
 
+_Listing 7. The refusal for an unknown graph name, with the list of the graphs that exist._
+
 Without `--yes`, the command needs a terminal for the confirmation. When it has none, for example in a pipeline, it lists every graph and stops before inventory. In this transcript `<graph-name>` is `orders` in the same repository. The last line names `--yes`: added to this `--dry-run` form, it runs the rehearsal unattended; without `--dry-run`, it promotes without asking:
 
 <!-- v18-to-v19-cli: outcome no-terminal -->
@@ -143,6 +157,8 @@ Graphs found:
   - team-notes — v19 current; 0 writers; 1 ref
 git-warp-v18-to-v19: confirmation requires an interactive terminal; inspect the graph list and rerun with --yes
 ```
+
+_Listing 8. The graph list and the refusal when there is no terminal for the confirmation._
 
 <!-- v18-to-v19-cli: note cancelled -->
 If you cancel at the confirmation, the command prints `v18-to-v19 migration cancelled; no refs changed` on standard output and exits with status 0.
@@ -161,6 +177,8 @@ scratch verified: no
 authoritative refs changed: no
 ```
 
+_Listing 9. The report for a graph that is already current._
+
 ### Maintenance-window checklist
 
 Prepare the v19 application before this window. Do not let either a v18 or v19 application open the authoritative repository while the retained substrate is being migrated.
@@ -176,6 +194,8 @@ Prepare the v19 application before this window. Do not let either a v18 or v19 a
    git -C "$BACKUP" fsck --full
    ```
 
+   _Listing 10. An independent mirror backup and its integrity check._
+
 3. Record the selected graph's starting refs somewhere outside the repository. Use the graph name that the application uses. If you do not know it, list the names first, as [Migrate Retained v18 State First](#migrate-retained-v18-state-first) describes. An empty snapshot file means that the repository holds no graph with that name.
 
    ```bash
@@ -186,6 +206,8 @@ Prepare the v19 application before this window. Do not let either a v18 or v19 a
      --format='%(refname) %(objectname)' \
      "refs/warp/${GRAPH_NAME}/" > "$REF_SNAPSHOT"
    ```
+
+   _Listing 11. A snapshot of the starting refs of one graph, written to a file outside the repository._
 
 4. Choose a scratch volume with at least the displayed operating budget. Pass `--scratch-root <path>` when the system temporary volume is not suitable.
 5. Run the normal command without `--dry-run` and with the same graph name, inspect the selected graph and the capacity summary, and confirm once.
@@ -220,6 +242,8 @@ flowchart LR
   promote --> recovery
 ```
 
+_Figure 1. The path from the source refs through the scratch proof to the atomic promotion. A source ref that moved stops the cutover._
+
 At the Git level, migration does not edit commits in place. Git objects are immutable:
 
 1. It inventories refs below `refs/warp/<graph>/` and walks every writer commit from its ref toward its root.
@@ -243,6 +267,8 @@ The old refs and blob-backed state-cache payload roots remain reachable below:
 refs/warp/<graph>/recovery/v18-to-v19/<run-id>/
 ```
 
+_Listing 12. The ref prefix that keeps the old graph reachable after one migration run._
+
 Keep those recovery refs until application reads, writes, and backups have been independently confirmed. They are deliberately additive: migration does not immediately reclaim old objects.
 
 ### Time, memory, and disk
@@ -259,6 +285,8 @@ The preflight operating budget is the greater of:
 current Git object-storage bytes
   + current object count × scratch-filesystem allocation block size
 ```
+
+_Listing 13. The two terms of the scratch-space budget. The preflight uses the greater one._
 
 The second term matters because migration writes many small loose objects. A packed source object may occupy only a few bytes in a pack delta, while its replacement still consumes at least one filesystem allocation block before later Git maintenance packs it.
 
@@ -284,6 +312,8 @@ npm exec --package=@git-stunts/git-warp@20.0.0 -- git-warp-v18-to-v19 \
   --dry-run
 ```
 
+_Listing 14. A rehearsal whose verified result is discarded._
+
 Because the scratch repository is intentionally deleted, a later normal run must repeat the work. `--apply` remains accepted as a compatibility alias for the normal one-pass behavior; it is no longer required.
 
 For an encrypted v18 substrate, provide the passphrase through `GIT_WARP_MIGRATION_PASSPHRASE`; never place it in command-line arguments or the migration report.
@@ -297,6 +327,8 @@ The package root has exactly one runtime value:
 ```typescript
 import { Runtime } from '@git-stunts/git-warp';
 ```
+
+_Listing 15. The import of `Runtime`, the only runtime value of the package root._
 
 The following root values are removed:
 
@@ -331,6 +363,8 @@ const warp = await openWarp({ storage, writer: 'agent-1' });
 const events = await warp.timeline('events');
 ```
 
+_Listing 16. The retired composition: the application opens storage and then a timeline._
+
 After:
 
 ```typescript
@@ -342,6 +376,8 @@ const runtime = await Runtime.open({
 });
 const events = await runtime.lane('events');
 ```
+
+_Listing 17. The v19 composition: `Runtime.open()` and one Lane._
 
 `Runtime.open()` owns production history, artifact, git-cas, and local Git composition. Application code does not construct those dependencies.
 
@@ -365,6 +401,8 @@ const roleOfAlice = users.observers.roleOf({
   subject: 'user:alice',
 });
 ```
+
+_Listing 18. One Intent and one Observer built by the generated `users` module._
 
 Generated builders return validated, runtime-backed `Intent` and `Observer` objects. Loose JSON envelopes are not accepted at Lane boundaries.
 
@@ -390,6 +428,8 @@ flowchart LR
   sdk --> runtime
 ```
 
+_Figure 2. The generation path from the authored schema through Wesley and the application-owned renderer to the domain SDK._
+
 This two-stage boundary prevents either tool from claiming knowledge it does not have: Wesley owns structure, while the application renderer owns domain meaning.
 
 ### Prerequisites
@@ -400,6 +440,8 @@ Use Node.js 22.18 or newer, install `@git-stunts/git-warp@19.1.0` in the applica
 cargo install wesley-cli --version 0.3.0-alpha.1 --locked
 wesley --version
 ```
+
+_Listing 19. The installation of the pinned Wesley version and the check of that version._
 
 The second command must report `0.3.0-alpha.1`. Pinning matters because Wesley is pre-1.0 and its emitted metadata remains release-scoped.
 
@@ -424,6 +466,8 @@ npm run check:sdk-fixture
 npm run test:sdk-fixture
 ```
 
+_Listing 20. The commands that generate, check, and test the reference SDK from a git-warp checkout._
+
 The final command packs git-warp, installs that tarball in a temporary Node project, creates a disposable Git repository, writes through generated Intents, repairs its bounded materialization basis, and reads through generated Observers. It does not use or copy the Think database.
 
 ### Add the same workflow to an application
@@ -441,6 +485,8 @@ src/
     users.generated.ts                 # generated by the renderer
 ```
 
+_Listing 21. The authored files and the generated files of an application._
+
 Add deterministic scripts to the application's `package.json`:
 
 ```json
@@ -453,6 +499,8 @@ Add deterministic scripts to the application's `package.json`:
   }
 }
 ```
+
+_Listing 22. The package scripts that generate the SDK and check that the committed files are current._
 
 Start the application's schema and renderer from the executable reference above:
 
@@ -467,6 +515,8 @@ Start the application's schema and renderer from the executable reference above:
    npm run generate:users
    npm run check:users
    ```
+
+   _Listing 23. The generation run and the check of its result._
 
 git-warp v19 does not ship a universal renderer that guesses arbitrary application semantics. The renderer is deliberately application-owned. The checked-in reference supports `NODE_ADD`, `PROPERTY_SET`, bounded `PROPERTY` Observers, string decoding, and the exact `registerUser`, `assignRole`, `roleOf`, and `rolesOf` contracts. Add a new renderer mapping only when its runtime meaning and bounds are explicit.
 
@@ -504,6 +554,8 @@ try {
 }
 ```
 
+_Listing 24. An application that writes two Intents and observes one role through the generated module._
+
 ### Code generation is not retained-data migration
 
 These are two separate migrations:
@@ -535,6 +587,8 @@ const receipt = await timeline.write(
 );
 ```
 
+_Listing 25. The retired write of a property with a generic root builder._
+
 After:
 
 ```typescript
@@ -545,6 +599,8 @@ const receipt = await events.write(
   })
 );
 ```
+
+_Listing 26. The same write with a generated Intent._
 
 When one application operation requires several generated graph edits, use one array write rather than several sequential writes:
 
@@ -557,6 +613,8 @@ const receipt = await events.write([
   }),
 ]);
 ```
+
+_Listing 27. Two Intents in one array write._
 
 That array is one ordered admission, one patch, and one Receipt. Separate `events.write(...)` calls are separate causal admissions and can become visible independently. Arrays must be non-empty and remain subject to the documented Intent, descriptor-byte, and lowered-operation limits.
 
@@ -578,6 +636,8 @@ switch (receipt.outcome.kind) {
 }
 ```
 
+_Listing 28. One branch for each of the four admission outcomes of a Receipt._
+
 `derived` and `plural` are both admitted but describe different topology. `conflict` and `obstruction` are different recovery classes. Runtime failures remain outside this four-way causal union.
 
 ## Attachment API Restoration (v20)
@@ -594,6 +654,8 @@ Replace the retired PatchBuilder content workflow with Runtime-owned staging and
 | `clearEdgeContent(from, to, label)` | `intent.edge.clearContent({ from, to, label })` through `lane.write(...)` |
 | Eager `getContent` / `getEdgeContent` collection | Observe with `createNodeContentObserver` / `createEdgeContentObserver`, inspect the bounded Reading's metadata, and iterate its captured attachment's `open()` stream |
 
+_Table 1. The v20 replacement for each retired attachment operation._
+
 The [existing executable consumer example](https://github.com/git-stunts/git-warp/blob/530b1b5eac0320dafc99132669c1657e7fbe4272/examples/attachments.mjs) covers both owners, replacement, clearing, metadata and historical stream reopening using only supported exports. [Content and CAS](https://github.com/git-stunts/git-warp/blob/530b1b5eac0320dafc99132669c1657e7fbe4272/docs/topics/content-and-cas.md#run-the-installed-package-example) explains its Docker tarball execution, atomicity, concurrency, history, cancellation, limits and failures. Staging is not publication or durable retention; replacing/clearing a byte association does not erase causal history.
 
 A graph identifier stored as a property or byte payload remains opaque data. External/live references and finite owned structural attachments have distinct authority, descent and retention semantics under the [structural ownership contract](https://github.com/git-stunts/git-warp/blob/bc7d3b98197b3b43b753b65a035f33d94daeaa28/docs/topics/structural-attachments.md); the byte API does not implement recursive ownership or Paper II ticks. Encoding, traversal and retention implementations remain [#819](https://github.com/git-stunts/git-warp/issues/819), [#820](https://github.com/git-stunts/git-warp/issues/820) and [#821](https://github.com/git-stunts/git-warp/issues/821).
@@ -609,6 +671,8 @@ console.log(result.value);
 console.log(result.receipt);
 ```
 
+_Listing 29. The retired eager read, which returns the value and its receipt together._
+
 After:
 
 ```typescript
@@ -620,6 +684,8 @@ for await (const reading of observation) {
 
 const receipt = await observation.receipt;
 ```
+
+_Listing 30. The v19 Observation: a stream of Readings, then one Receipt._
 
 The nouns are deliberately distinct:
 
@@ -645,6 +711,8 @@ for await (const reading of observation) {
 }
 ```
 
+_Listing 31. The value of a Reading, and the coordinate, support, and witness references for an audit._
+
 Operational result and epistemic support remain separate. An admitted write does not automatically prove an observed claim, and a supported claim does not change an admission conflict into a derived result.
 
 ## Admission And Settlement
@@ -654,6 +722,8 @@ Admission classifies how a proposed history meets a destination history:
 ```text
 derived | plural | conflict | obstruction
 ```
+
+_Listing 32. The four admission outcomes._
 
 Settlement is a later cross-lane operation. It is not another spelling of admission and it does not automatically linearize lawful plurality.
 
@@ -669,6 +739,8 @@ inspect(preview);
 const receipt = await runtime.settle(preview.plan);
 ```
 
+_Listing 33. A settlement preview of a draft Lane against its target, then the settlement of the previewed plan._
+
 The preview is non-authoritative. Its immutable plan is bound to exact source and target frontiers, proposal, law, and policy. `settle()` revalidates those bindings and must obstruct or reclassify a stale plan.
 
 `Runtime.previewSettlement()` and `Runtime.settle()` are implemented, exported, type-checked public surfaces. Preview does not mutate the destination. Settle accepts only the immutable plan issued by preview, revalidates its bound basis, and returns a settlement Receipt.
@@ -683,6 +755,8 @@ The shipped v19 expert surfaces are:
 @git-stunts/git-warp/diagnostics
 @git-stunts/git-warp/testing
 ```
+
+_Listing 34. The four expert import paths of the v19 package._
 
 `/charts` provides graph-shaped derived observations. It does not describe the durable ontology as a graph. Its first shipped Observer is a one-hop, bounded, cursor-page neighborhood chart. `/testing` provides an isolated real-Git `Runtime` harness without exposing storage construction at package root.
 
@@ -708,6 +782,8 @@ There is no public `/graph`, `/browser`, `/legacy`, or `/storage` package. Produ
 | `obstructed`/`rejected` write | `obstruction` admission with reason   |
 | root graph/query builders     | generated SDK or `/charts` observer   |
 
+_Table 2. The v19 replacement for each earlier symbol or status._
+
 ## Upgrade Sequence
 
 1. Replace storage construction and `openWarp()` with `Runtime.open()`.
@@ -731,6 +807,8 @@ npm run typecheck:consumer
 npm run typecheck:surface
 npm run test:local
 ```
+
+_Listing 35. The type checks and the local test run._
 
 The source-backed root tests reject competing factories, transitional root nouns, star exports, and substrate vocabulary in the generated declaration closure.
 
