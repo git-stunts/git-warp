@@ -391,7 +391,7 @@ function descriptor(
   overrides: Readonly<Record<string, object | string | number | null>> = {},
 ): object {
   return {
-    schemaVersion: 7,
+    schemaVersion: 8,
     basisAdmissionEpoch: DERIVED_BASIS_ADMISSION_EPOCH,
     laneName: 'events',
     stateHash: 'state-hash',

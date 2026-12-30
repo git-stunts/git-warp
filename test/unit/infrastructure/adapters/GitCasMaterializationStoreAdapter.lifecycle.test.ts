@@ -12,7 +12,10 @@ import GitCasMaterializationStoreAdapter, {
 import type {
   GitCasStagingWorkspace,
 } from '../../../../src/infrastructure/adapters/GitCasMaterializationWorkspace.ts';
-import { materializationCoordinateData } from '../../../../src/infrastructure/adapters/GitCasMaterializationDescriptor.ts';
+import {
+  MATERIALIZATION_DESCRIPTOR_SCHEMA_VERSION,
+  materializationCoordinateData,
+} from '../../../../src/infrastructure/adapters/GitCasMaterializationDescriptor.ts';
 import NodeCryptoAdapter from '../../../../src/infrastructure/adapters/NodeCryptoAdapter.ts';
 import defaultCodec from '../../../../src/infrastructure/codecs/CborCodec.ts';
 import InMemoryBlobStorageAdapter from '../../../helpers/InMemoryBlobStorageAdapter.ts';
@@ -53,10 +56,10 @@ describe('GitCasMaterializationStoreAdapter lifecycle', () => {
     const coordinate = exactCoordinate();
     const namespace = 'git-warp/materializations';
     const crypto = new NodeCryptoAdapter();
-    const identity = { schemaVersion: 7, laneName: 'events' };
+    const identity = { schemaVersion: MATERIALIZATION_DESCRIPTOR_SCHEMA_VERSION, laneName: 'events' };
     const laneHash = await crypto.hash('sha256', defaultCodec.encode(identity));
     const keyHash = await crypto.hash('sha256', defaultCodec.encode({ ...identity, coordinate: materializationCoordinateData(coordinate) }));
-    const oldKey = `v7:${laneHash}:${keyHash}`;
+    const oldKey = `v${String(MATERIALIZATION_DESCRIPTOR_SCHEMA_VERSION)}:${laneHash}:${keyHash}`;
     const oldTarget = await cas.pages.put({ source: new Uint8Array([1]) });
     const cache = await cas.caches.open({ namespace });
     await cache.put(oldKey, oldTarget.handle);
