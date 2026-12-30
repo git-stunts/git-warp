@@ -69,18 +69,21 @@ function encodeFloor(floor: AllocationFloor): string {
   return `${FLOOR_HEADER}\nwriter: ${floor.writerId}\ncounter: ${floor.counter}\nhead: ${floor.coveredHead ?? NO_HEAD}\n`;
 }
 
+/** Refuses every damaged field here: an error of the domain type would read as corrupt patch history (#1111). */
 function decodeFloor(ref: string, text: string): AllocationFloor {
   const lines = text.split('\n');
   if (lines.length !== 5 || lines[0] !== FLOOR_HEADER || lines[4] !== '') {
     throw floorCorrupt(ref, 'is not an allocation floor record');
   }
   const writerId = field(ref, lines[1], 'writer');
+  if (writerId === '') { throw floorCorrupt(ref, 'has an empty writer'); }
   return new AllocationFloor(writerId, decodeCounter(ref, field(ref, lines[2], 'counter')), decodeHead(ref, field(ref, lines[3], 'head')));
 }
 
 function decodeCounter(ref: string, text: string): number {
-  if (!COUNTER_PATTERN.test(text)) { throw floorCorrupt(ref, `has counter '${text}'`); }
-  return Number(text);
+  const counter = Number(text);
+  if (!COUNTER_PATTERN.test(text) || !Number.isSafeInteger(counter)) { throw floorCorrupt(ref, `has counter '${text}'`); }
+  return counter;
 }
 
 function decodeHead(ref: string, text: string): string | null {

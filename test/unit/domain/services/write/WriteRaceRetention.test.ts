@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import IndeterminateWriteReceipt from '../../../../../src/domain/api/IndeterminateWriteReceipt.ts';
 import RetainedWriteReceipt from '../../../../../src/domain/api/RetainedWriteReceipt.ts';
 import UnretainedWriteReceipt from '../../../../../src/domain/api/UnretainedWriteReceipt.ts';
@@ -63,6 +63,7 @@ import ObservationCustodyFixture, { basisTree, narrowed, sources, writerCommits 
 import { ScriptedCustody, ScriptedSupport, inspectionAt } from '../../../../helpers/ScriptedObservationPorts.ts';
 import InterruptedSettlementRead from '../../../../helpers/InterruptedSettlementRead.ts';
 import WriteRecoveryFixture from '../../../../helpers/WriteRecoveryFixture.ts';
+import CapturingLogger from '../../../../helpers/CapturingLogger.ts';
 
 const ATTEMPT = new ObservationAttemptId('a'.repeat(32));
 const DIGEST = new ObservationDigest('b'.repeat(64));
@@ -314,6 +315,26 @@ describe('a settled write reports the races its core binds', () => {
 
     expect(refused).toBeInstanceOf(RetainedWriteCoreMismatchError);
     expect(refused instanceof RetainedWriteCoreMismatchError ? refused.code : null).toBe('E_WRITE_CORE_MISMATCH');
+    expect(await fixture.journal.read(ATTEMPT)).toEqual(saved);
+  });
+
+  it('reports such a record once per open when a sweep meets it, naming its ref, and keeps the record (#1107)', async () => {
+    const { fixture, saved, custody } = await rebuilding([DAVE_BODY], record().races);
+    const logger = new CapturingLogger();
+    const recovery = new ConeWriteRecovery({
+      graph: 'g', custody, journal: fixture.journal, probe: fixture.probe, settlement: fixture.settlement,
+      clock: vi.fn<() => number>().mockReturnValue(1), logger,
+    });
+
+    await recovery.sweep();
+    await recovery.sweep();
+
+    expect(logger.heard).toEqual([{
+      level: 'warn',
+      message: expect.stringContaining('keep'),
+      fields: { graph: 'g', code: 'E_WRITE_CORE_MISMATCH', count: 1, refs: [`refs/warp-local/g/write-attempts/${ATTEMPT.value}`] },
+    }]);
+    expect(logger.heard[0]?.message).toContain('`count` covers only the refs that this sweep read; the clone can hold more');
     expect(await fixture.journal.read(ATTEMPT)).toEqual(saved);
   });
 

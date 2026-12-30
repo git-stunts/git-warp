@@ -1,4 +1,5 @@
 import type LoggerPort from '../../../ports/LoggerPort.ts';
+import type PackMaintenancePort from '../../../ports/PackMaintenancePort.ts';
 import type ReplicaIdentityPort from '../../../ports/ReplicaIdentityPort.ts';
 import type WarpAccessPort from '../../../ports/WarpAccessPort.ts';
 import type { WriteAttemptOwnerFilter } from '../../../ports/WriteAttemptJournalPort.ts';
@@ -28,6 +29,7 @@ export default class ConeWriteExecutor {
   readonly #access: WarpAccessPort;
   readonly #path: () => Promise<ConeWritePath>;
   readonly #replicaIdentity: ReplicaIdentityPort | undefined;
+  readonly #maintenance: PackMaintenancePort | undefined;
   readonly #logger: LoggerPort;
 
   constructor(fields: {
@@ -35,12 +37,15 @@ export default class ConeWriteExecutor {
     readonly access: WarpAccessPort;
     readonly path: () => Promise<ConeWritePath>;
     readonly replicaIdentity?: ReplicaIdentityPort;
+    /** Told when a granted write ended, whatever its outcome (#1041). */
+    readonly maintenance?: PackMaintenancePort;
     readonly logger?: LoggerPort;
   }) {
     this.#graph = fields.graph;
     this.#access = fields.access;
     this.#path = fields.path;
     this.#replicaIdentity = fields.replicaIdentity;
+    this.#maintenance = fields.maintenance;
     this.#logger = fields.logger ?? nullLogger;
     Object.freeze(this);
   }
@@ -52,7 +57,11 @@ export default class ConeWriteExecutor {
     if (!(grant instanceof WarpWriteGrant)) {
       return new UnpublishedWriteReceipt({ graph: this.#graph, writer: actor, actor, cause: accessDeniedCause(grant) });
     }
-    return await this.#executeGranted({ actor, sequence, request, grant });
+    try {
+      return await this.#executeGranted({ actor, sequence, request, grant });
+    } finally {
+      this.#maintenance?.afterSave();
+    }
   }
 
   /**

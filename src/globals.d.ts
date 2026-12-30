@@ -96,6 +96,16 @@ declare module '@git-stunts/plumbing/errors' {
 }
 
 declare module '@git-stunts/plumbing' {
+  /** The retry strategy of one `execute()` call. `totalTimeout` is in milliseconds. */
+  export class CommandRetryPolicy {
+    constructor(_options?: { maxAttempts?: number; totalTimeout?: number });
+    readonly maxAttempts: number;
+    readonly initialDelayMs: number;
+    readonly backoffFactor: number;
+    readonly totalTimeout: number;
+    getDelay(_attempt: number): number;
+  }
+
   export type GitObjectInfo = Readonly<{
     oid: string;
     size: number;

@@ -4,6 +4,7 @@ import type CryptoPort from '../ports/CryptoPort.ts';
 import type RuntimeStorageProviderPort from '../ports/RuntimeStorageProviderPort.ts';
 import type TrustChainPort from '../ports/TrustChainPort.ts';
 import type HookPathPort from '../ports/HookPathPort.ts';
+import type GitPackDirectory from '../infrastructure/adapters/GitPackDirectory.ts';
 import type GitTimelineHistoryAdapter from '../infrastructure/adapters/GitTimelineHistoryAdapter.ts';
 import type { ObservationStorage } from '../infrastructure/adapters/GitCasRepositoryAdapter.ts';
 import type WarpStorage from './WarpStorage.ts';
@@ -11,6 +12,7 @@ import type WarpStorage from './WarpStorage.ts';
 /** The Git capabilities the cone write path composes directly (#1051). */
 export type WarpConeWriteStorage = ObservationStorage & {
   readonly history: GitTimelineHistoryAdapter;
+  readonly packs: GitPackDirectory;
 };
 
 export type WarpStorageBinding = {

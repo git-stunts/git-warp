@@ -31,7 +31,7 @@ type BtrCryptoDependencies = {
 };
 
 type StateCodecOptions = {
-  readonly codec?: CodecPort;
+  readonly codec: CodecPort;
   readonly referenceCodec?: GraphReferenceCodecPort;
 };
 
@@ -66,15 +66,14 @@ type ReplayBTRResult = {
 
 type BTRVerificationResult = VerificationResult;
 
-function stateCodecOptions(stateCodec: CodecPort | undefined): StateCodecOptions {
-  return stateCodec === undefined ? {} : { codec: stateCodec, referenceCodec: new GraphReferenceCborCodec(stateCodec) };
+function stateCodecOptions(codec: CodecPort): StateCodecOptions {
+  return { codec, referenceCodec: new GraphReferenceCborCodec(codec) };
 }
 
 /** The state codec plus the adapter that decodes full-v7 lifecycle records with it. */
 function fullStateReadOptions(stateCodec: CodecPort | undefined): Parameters<typeof deserializeFullState>[1] {
-  return stateCodec === undefined
-    ? {}
-    : { codec: stateCodec, lifecycle: new CborFullStateLifecycleDecoder(stateCodec) };
+  const codec = requireCodec(stateCodec, 'deserializeFullState');
+  return { codec, lifecycle: new CborFullStateLifecycleDecoder(codec) };
 }
 
 function replayOptions(crypto: CryptoPort, stateCodec: CodecPort | undefined): ReplayBTROptions {
@@ -115,7 +114,7 @@ async function createBTR(
 
   const hashPorts = { crypto: opts.crypto, codec: requireCodec(opts.stateCodec, 'computeStateHash') };
   const h_in = await computeStateHash(initialState, hashPorts);
-  const U_0 = serializeFullState(initialState, stateCodecOptions(opts.stateCodec));
+  const U_0 = serializeFullState(initialState, stateCodecOptions(hashPorts.codec));
   const finalState = payload.replay(initialState, opts.admission);
   const h_out = await computeStateHash(finalState, hashPorts);
 

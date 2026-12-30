@@ -3,7 +3,6 @@ import { retainedEntry, retainedName, type RetainedEntry } from './GitRetainedCo
 import ConeRecordError from '../../domain/errors/ConeRecordError.ts';
 import ConeStoreUnavailableError from '../../domain/errors/ConeStoreUnavailableError.ts';
 import PersistenceError from '../../domain/errors/PersistenceError.ts';
-import WarpError from '../../domain/errors/WarpError.ts';
 import ConeBasis from '../../domain/services/cone/ConeBasis.ts';
 import type ConeBasisHead from '../../domain/services/cone/ConeBasisHead.ts';
 import type { ConeRecord } from '../../domain/services/cone/ConeRecord.ts';
@@ -47,6 +46,7 @@ import GitFastImportTreeScript from './GitFastImportTreeScript.ts';
 import GitFastImportTreeWriter from './GitFastImportTreeWriter.ts';
 import { getExitCode, gitDiagnosticText, type GitPlumbing, toGitError } from './gitErrorClassification.ts';
 import type { GitTreeObjectEntry } from './GitTreeObjectEntry.ts';
+import StoredConePart from './StoredConePart.ts';
 
 /** The history surface the trie needs: session-backed object reads, fast-import and ref compare-and-swap. */
 export type ConeTrieHistory = {
@@ -180,7 +180,7 @@ export default class GitConeRecordStoreAdapter extends ConeRecordStorePort {
     const directory = (await this.#familiesOf(root)).get(FAMILY_DIRECTORIES[family]);
     if (directory === undefined) { return 'complete'; }
     return yield* this.#trie.walkRecords(directory, family, {
-      charge, readRecord: async oid => this.#records.decode(await this.#history.readBlob(oid)),
+      charge, readRecord: async oid => decodedRecord(this.#records, await this.#history.readBlob(oid), { oid }),
     });
   }
 
@@ -404,7 +404,7 @@ export default class GitConeRecordStoreAdapter extends ConeRecordStorePort {
   }
 
   #decodeRecord(bytes: Uint8Array, key: ConeRecordKey): ConeRecord {
-    const record = decodedRecord(this.#records, bytes, key);
+    const record = decodedRecord(this.#records, bytes, { key: key.toString() });
     if (!record.key().equals(key)) {
       throw new ConeRecordError('Stored cone record does not match its trie path', {
         code: 'E_CONE_RECORD_CORRUPT',
@@ -448,18 +448,9 @@ export default class GitConeRecordStoreAdapter extends ConeRecordStorePort {
   }
 }
 
-/** A stored record that fails to decode is corruption (#1079); a defect stays a defect. */
-function decodedRecord(codec: ConeRecordCborCodec, bytes: Uint8Array, key: ConeRecordKey): ConeRecord {
-  try {
-    return codec.decode(bytes);
-  } catch (error) {
-    if (error instanceof WarpError && !(error instanceof ConeRecordError)) {
-      throw new ConeRecordError(`Stored cone record does not decode: ${error.message}`, {
-        code: 'E_CONE_RECORD_CORRUPT', context: { key: key.toString(), decodeCode: error.code },
-      });
-    }
-    throw error;
-  }
+/** A stored record that does not decode, or that its own class refuses, is corruption (#1079, #1111); a defect stays a defect. */
+function decodedRecord(codec: ConeRecordCborCodec, bytes: Uint8Array, at: Readonly<Record<string, string>>): ConeRecord {
+  return new StoredConePart('Stored cone record does not decode', at).built(() => codec.decode(bytes));
 }
 
 /** Encoded records grouped by family directory, by route; a later record of the same key wins. */

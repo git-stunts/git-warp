@@ -26,6 +26,53 @@ export const MAX_TRACKED_PEERS = 1_000_000;
 /** Largest `Retry-After`; it sets the smallest accepted `refillTokensPerSecond`. */
 export const MAX_RETRY_AFTER_SECONDS = 86_400;
 
+const COLON_ADDRESS_TEXT = /^[\da-f:.]+(?:%.*)?$/isu;
+const ZONE_IDENTIFIER = /%.*$/su;
+const CANONICAL_MAPPED_ADDRESS = /^::ffff:([\da-f]+):([\da-f]+)$/u;
+const ADDRESS_GROUPS = 8;
+const PREFIX_GROUPS = 4;
+
+/**
+ * The bucket key of a socket peer address. An IPv4-mapped IPv6 address keys
+ * as its IPv4 address; any other IPv6 address keys by its /64 prefix, without
+ * a zone identifier; IPv4 and any text that is not an IP address key as the
+ * text itself. Never throws.
+ */
+export function peerBucketKey(address: string): string {
+  const canonical = COLON_ADDRESS_TEXT.test(address) ? canonicalColonAddress(address.replace(ZONE_IDENTIFIER, '')) : null;
+  return canonical === null ? address : mappedDottedAddress(canonical) ?? networkPrefix(canonical);
+}
+
+/** The WHATWG URL parser's canonical form: lower case, hexadecimal groups, longest zero run compressed. */
+function canonicalColonAddress(address: string): string | null {
+  try {
+    return new URL(`http://[${address}]`).hostname.slice(1, -1);
+  } catch {
+    return null;
+  }
+}
+
+/** The dotted IPv4 address inside a canonical IPv4-mapped address, or null for any other address. */
+function mappedDottedAddress(canonical: string): string | null {
+  const mapped = CANONICAL_MAPPED_ADDRESS.exec(canonical);
+  return mapped === null ? null : mapped.slice(1).flatMap(groupOctets).join('.');
+}
+
+function groupOctets(group: string): [high: number, low: number] {
+  const value = Number.parseInt(group, 16);
+  return [value >>> 8, value & 0xff];
+}
+
+/** The first 64 bits of a canonical IPv6 address. */
+function networkPrefix(canonical: string): string {
+  return `${expandedGroups(canonical).slice(0, PREFIX_GROUPS).join(':')}::/64`;
+}
+
+function expandedGroups(canonical: string): string[] {
+  const [head = [], tail = []] = canonical.split('::').map((half) => (half === '' ? [] : half.split(':')));
+  return [...head, ...Array.from({ length: ADDRESS_GROUPS - head.length - tail.length }, () => '0'), ...tail];
+}
+
 export const DEFAULT_SYNC_PEER_RATE_LIMIT: SyncPeerRateLimit = Object.freeze({
   capacity: 60,
   refillTokensPerSecond: 10,
@@ -60,11 +107,11 @@ function checked(limit: SyncPeerRateLimit, field: keyof SyncPeerRateLimit): numb
 /**
  * Pre-authentication admission gate for the sync endpoint.
  *
- * One token bucket for each socket peer address, refilled from the injected
+ * One token bucket for each peer key (`peerBucketKey`), refilled from the injected
  * clock. The peer table holds at most `maxTrackedPeers` buckets; a new peer
  * evicts the least recently seen one, and a refused attempt counts as recent
  * use. Requests without a peer address share one bucket, keyed by `null` so
- * that no address text can collide with it. Address text is not normalized.
+ * that no address text can collide with it.
  */
 export default class SyncPeerRateLimiter {
   private readonly _limit: SyncPeerRateLimit;
@@ -93,7 +140,7 @@ export default class SyncPeerRateLimiter {
         context: { nowMs },
       });
     }
-    const key = peerAddress ?? null;
+    const key = peerAddress === undefined ? null : peerBucketKey(peerAddress);
     const tokens = this._refilledTokens(this._buckets.get(key), nowMs);
     const admitted = tokens >= 1;
     this._buckets.delete(key);

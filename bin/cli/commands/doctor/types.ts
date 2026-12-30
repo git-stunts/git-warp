@@ -7,6 +7,7 @@
 import type { Persistence } from '../../types.ts';
 import type WarpStateCachePort from '../../../../src/ports/WarpStateCachePort.ts';
 import type HookPathPort from '../../../../src/ports/HookPathPort.ts';
+import type GitPackDirectory from '../../../../src/infrastructure/adapters/GitPackDirectory.ts';
 import type MaterializationCacheDiagnosticsPort
   from '../../../../src/ports/MaterializationCacheDiagnosticsPort.ts';
 
@@ -74,6 +75,8 @@ export interface DoctorContext {
   policy: DoctorPolicy;
   repoPath: string;
   hookPaths: HookPathPort;
+  /** Counts the packs of the repository; null when the storage cannot. */
+  packs: Pick<GitPackDirectory, 'count'> | null;
 }
 
 export type DoctorCheck = (ctx: DoctorContext) => Promise<DoctorFinding | DoctorFinding[] | null>;

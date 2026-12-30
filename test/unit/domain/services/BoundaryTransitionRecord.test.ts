@@ -380,6 +380,14 @@ describe('BoundaryTransitionRecord', () => {
   });
 
   describe('replayBTR', () => {
+    it('refuses to read U_0 without a state codec', async () => {
+      const btr = await createBTR(createEmptyState(), ProvenancePayload.identity(), { key: testKey, crypto, timestamp: '2025-01-15T12:00:00.000Z' });
+
+      await expect(replayBTRUseCase(btr, { crypto })).rejects.toMatchObject({
+        code: 'E_CODEC_REQUIRED', message: 'deserializeFullState requires an injected CodecPort',
+      });
+    });
+
     it('replays empty payload to empty state', async () => {
       const initialState = createEmptyState();
       const payload = ProvenancePayload.identity();

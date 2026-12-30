@@ -17,12 +17,13 @@ import NeighborProviderPort, {
 } from '../../../ports/NeighborProviderPort.ts';
 import IndexError from '../../errors/IndexError.ts';
 import type BitmapIndexReader from './BitmapIndexReader.ts';
+import type { EdgeLookupDirection } from './logicalIndexHelpers.ts';
 
 export interface LogicalIndex {
   getGlobalId(nodeId: string): number | undefined;
   isAlive(nodeId: string): boolean;
   getNodeId(globalId: number): string | undefined;
-  getEdges(nodeId: string, direction: string, labelIds?: number[]): Array<{ neighborId: string; label: string }>;
+  getEdges(nodeId: string, direction: EdgeLookupDirection, labelIds?: number[]): Array<{ neighborId: string; label: string }>;
   getLabelRegistry(): Map<string, number>;
 }
 
