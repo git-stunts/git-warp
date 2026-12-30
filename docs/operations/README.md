@@ -302,7 +302,7 @@ Across all nine 10,000-write windows (writes 10,001 to 100,000), phase shares re
 | `RetentionStoreOpenError` (`E_WARP_RETENTION_OPEN`) | The retention store of the graph did not open, so the write path did not open. `refusal` gives the reason: `policy-mismatch` (the saved retention capacity of the graph differs from the capacity that this build uses), `contention` (other processes kept winning the ledger), or `null` (the store could not answer, for example because of a held lock, and `cause` is its failure). Nothing was published. | For `policy-mismatch`, not before you correct the mismatch: each retry meets the same capacity. For `contention` or `null`, a retry can succeed. | For `policy-mismatch`, use a git-warp build that opens the graph with its saved capacity. For `contention` or `null`, submit the intent again after a delay, with a limit on the number of tries. If it continues, report the error with its `cause`. |
 | Any other rejection | A defect, invalid input, an error from your access port, other corruption (for example a cone record that does not decode, `E_CONE_RECORD_CORRUPT`, a damaged allocation floor, `E_ALLOCATION_FLOOR_CORRUPT`, or a checkpoint that does not decode, `E_CHECKPOINT_UNSUPPORTED_STORAGE`), or a failure that git-warp cannot identify as transient. | No. | Report it. If an attempt was saved, `attempts()` lists it and `reconcile` answers it. |
 
-`E_CONE_RECORD_CORRUPT` is not a finding about the patch history. The cone is clone-local, and git-warp derives it from the writer chains. The code covers each stored part of the cone: a record (also the concurrency data inside it), the frontier and the witness. If the damage is in the cone head of the lane, delete the ref `refs/warp/<graph>/cone/head` and keep the writer refs. The next write then rebuilds the cone from the writer chains.
+`E_CONE_RECORD_CORRUPT` is not a finding about the patch history. The cone is clone-local, and git-warp derives it from the writer chains. The code covers each stored part of the cone: a record (also the concurrency data inside it), the frontier and the witness. A paged read also reports it when the process has no permission to read the Git object of the records root, because Git prints only `is corrupt` in both cases. Check the permissions of the files under `.git/objects` before you treat the object as damaged. If the damage is in the cone head of the lane, delete the ref `refs/warp/<graph>/cone/head` and keep the writer refs. The next write then rebuilds the cone from the writer chains.
 
 `E_ALLOCATION_FLOOR_CORRUPT` is not a finding about the patch history either. The allocation floor of a writer, at `refs/warp/<graph>/allocation/<writer>`, records the highest counter that the writer used or reserved. The package exports no class for this rejection, so read its `code`; the message names the ref. Nothing was published, and each retry meets the same floor. Only that writer stops: other writers can continue. Keep the ref as it is, because the floor can hold reserved counters that the writer chain does not show. Report the error.
 
@@ -499,6 +499,16 @@ One page of a positive-depth traversal opened 100,000 cone records ([#1437](http
 The grant's budget is charged for readings only, so a page can do storage work that the budget does not count. An edge to a removed node costs two record reads and gives no reading. A request with many labels opens one list for each label, direction and expanded node.
 
 Ask for a smaller page, fewer labels or a smaller depth. If a small page of a plain request still fails, report the lane, the origin, the request and the basis so the lists can be diagnosed. Do not rebuild the cone for this failure: a rebuild writes the same lists.
+
+### A node selection fails with `selection-physical-guard-exceeded`
+
+One page of `nodesWith` opened 100,000 cone records ([#816](https://github.com/git-stunts/git-warp/issues/816)). The read fails and does not complete. Readings that the page gave before the failure are not a whole answer. No option sets the limit, and no receipt reports the count.
+
+A page walks the marked positions until it has its nodes and one more. At each position it probes one block for each key, and it reads the address pages of every add of a node that it finds. A graph with very many writers or nodes, and keys that few nodes share, can use the limit before the page is full. A smaller page does not help in that case, because the walk to the next node stays the same. It helps only when a page returns tens of thousands of nodes.
+
+Nodes that were added again in turn can also use the limit. A page keeps what it decided about recent nodes, up to 65,536 adds together. When the nodes in turn hold more adds than that, the page reads and scans their records again. A page over 5,000 nodes that were each added 24 times in turn reached the limit. Two nodes with 33,000 adds each, in turn, stayed below it but took 27 seconds.
+
+Report the lane, the request and the basis. Do not rebuild the cone for this failure: a rebuild writes the same blocks.
 
 ### A read reports `cone_shared_dot`, `cone_recovery`, or `cone_writer_diverged`
 

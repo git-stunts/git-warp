@@ -7,32 +7,40 @@ import EdgeQuestion from '../../api/EdgeQuestion.ts';
 import type EdgesAroundQuestion from '../../api/EdgesAroundQuestion.ts';
 import type { EdgeIntentFields } from '../../api/Intent.ts';
 import NodePropertyQuestion from '../../api/NodePropertyQuestion.ts';
+import type NodeSelection from '../../api/NodeSelection.ts';
+import NodeSelectionQuestion from '../../api/NodeSelectionQuestion.ts';
 import type NodeQuestion from '../../api/NodeQuestion.ts';
 import type TraversalAperture from '../../api/TraversalAperture.ts';
 import TraversalQuestion from '../../api/TraversalQuestion.ts';
 
-/** What a question names, for the access boundary to decide: a node and property, an edge, or a traversal aperture. */
+/** What a question names, for the access boundary to decide: a node and property, an edge, a traversal aperture, or a node selection. */
 export type ReadQuestionTarget = {
   readonly subject: string | null;
   readonly key: string | null;
   readonly edge: EdgeIntentFields | null;
   readonly aperture: TraversalAperture | null;
+  /** Present only for a node selection. */
+  readonly selection?: NodeSelection;
 };
 
+/** The questions that name no node, edge or property by themselves. */
+type GraphWideQuestion = StructuralObserver | EntityInventoryQuestion | NodeSelectionQuestion | WitnessSequenceQuestion;
+
 /** A question the cone read executor answers. */
-export type AnswerableQuestion = StructuralObserver | WitnessSequenceQuestion | WitnessPropertyQuestion | EntityInventoryQuestion | ContentQuestion | NodeQuestion | NodePropertyQuestion | EdgeQuestion | EdgesAroundQuestion | TraversalQuestion;
+export type AnswerableQuestion = StructuralObserver | WitnessSequenceQuestion | WitnessPropertyQuestion | EntityInventoryQuestion | NodeSelectionQuestion | ContentQuestion | NodeQuestion | NodePropertyQuestion | EdgeQuestion | EdgesAroundQuestion | TraversalQuestion;
 
 /**
  * The target an answerable question names. An edges-around question names only its centre
  * node: the access boundary does not see the edges or neighbours a page will emit. A traversal
- * names its origin and its whole aperture, so the boundary decides everything it may reach.
+ * names its origin and its whole aperture, so the boundary decides everything it may reach. A
+ * node selection names what each node must show, and no node.
  */
 export default function readQuestionTarget(question: AnswerableQuestion): ReadQuestionTarget {
   return targetOfOwner(question instanceof ContentQuestion ? question.owner : question);
 }
 
 function targetOfOwner(question: Exclude<AnswerableQuestion, ContentQuestion>): ReadQuestionTarget {
-  if (graphWide(question)) { return { subject: null, key: null, edge: null, aperture: null }; }
+  if (graphWide(question)) { return graphWideTarget(question); }
   if (propertyTarget(question)) {
     return { subject: question.subject, key: question.key, edge: null, aperture: null };
   }
@@ -45,8 +53,17 @@ function targetOfOwner(question: Exclude<AnswerableQuestion, ContentQuestion>): 
   return { subject: question.subject, key: null, edge: null, aperture: null };
 }
 
-function graphWide(question: AnswerableQuestion): question is StructuralObserver | EntityInventoryQuestion | WitnessSequenceQuestion {
-  return question instanceof StructuralObserver || question instanceof EntityInventoryQuestion || question instanceof WitnessSequenceQuestion;
+function graphWideTarget(question: GraphWideQuestion): ReadQuestionTarget {
+  const target = { subject: null, key: null, edge: null, aperture: null };
+  return question instanceof NodeSelectionQuestion ? { ...target, selection: question.selection } : target;
+}
+
+function graphWide(question: AnswerableQuestion): question is GraphWideQuestion {
+  return question instanceof StructuralObserver || inventoryOrSelection(question) || question instanceof WitnessSequenceQuestion;
+}
+
+function inventoryOrSelection(question: AnswerableQuestion): question is EntityInventoryQuestion | NodeSelectionQuestion {
+  return question instanceof EntityInventoryQuestion || question instanceof NodeSelectionQuestion;
 }
 
 function propertyTarget(question: AnswerableQuestion): question is NodePropertyQuestion | WitnessPropertyQuestion {
