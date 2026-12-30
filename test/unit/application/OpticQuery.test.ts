@@ -3,6 +3,8 @@ import ObservedWarp from '../../../src/application/ObservedWarp.ts';
 import { bindObservedRead } from '../../../src/application/ObservedReadRuntime.ts';
 import OpticQuery from '../../../src/application/OpticQuery.ts';
 import EdgeQuestion from '../../../src/domain/api/EdgeQuestion.ts';
+import EdgeSelection from '../../../src/domain/api/EdgeSelection.ts';
+import EdgeSelectionQuestion from '../../../src/domain/api/EdgeSelectionQuestion.ts';
 import NodeSelection from '../../../src/domain/api/NodeSelection.ts';
 import NodeSelectionQuestion from '../../../src/domain/api/NodeSelectionQuestion.ts';
 import EdgesAroundQuestion from '../../../src/domain/api/EdgesAroundQuestion.ts';
@@ -226,6 +228,17 @@ describe('OpticQuery edge questions (decision D1)', () => {
       question: new NodeSelectionQuestion(NodeSelection.of({ properties: ['owner', 'title'], content: true }), PageSize.of(3)), continuation,
     }));
     expect(() => query.nodesWith({})).toThrow(OpticQuestionError);
+  });
+
+  it('asks for the edges that meet a selection, in pages, and refuses a selection without a criterion (#816 S4)', async () => {
+    const runMock = vi.fn();
+    const query = new OpticQuery({ view: createView(runMock), purpose, budget: null, question: null });
+    const continuation = new PageContinuation();
+    await query.edgesWith({ label: 'links', properties: ['since'] }).page(PageSize.of(3)).resume(continuation).read();
+    expect(runMock).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      question: new EdgeSelectionQuestion(EdgeSelection.of({ label: 'links', properties: ['since'] }), PageSize.of(3)), continuation,
+    }));
+    expect(() => query.edgesWith({})).toThrow(OpticQuestionError);
   });
 
   it('refuses edgesAround without a node, page() on a question that has no pages, and an invalid page size or continuation', () => {

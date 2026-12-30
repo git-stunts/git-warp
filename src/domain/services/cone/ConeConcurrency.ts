@@ -5,13 +5,18 @@ import ConeConcurrentSet from './ConeConcurrentSet.ts';
 import ConeEvictedValue from './ConeEvictedValue.ts';
 import ConeLifecycleEvent from './ConeLifecycleEvent.ts';
 import type ConeObservation from './ConeObservation.ts';
+import ConeOverruledClears from './ConeOverruledClears.ts';
 import { requireIdentity } from './ConeRecordValidation.ts';
 
 /** The sets one element retains. */
 export type ConeConcurrencySets = {
   readonly registers: ReadonlyMap<string, ConeConcurrentSet<ConeConcurrentValue>>;
   readonly lifecycle: ConeConcurrentSet<ConeLifecycleEvent>;
+  /** Per register key, the clears that a concurrent write overruled; none when omitted (#1669). */
+  readonly overruledClears?: ReadonlyMap<string, ConeOverruledClears>;
 };
+
+type HeldSets = Required<ConeConcurrencySets>;
 
 /** Which of an element's sets can hold a race, known without loading the sets. */
 export type ConeConcurrencyHint = {
@@ -32,14 +37,16 @@ export type ConeDeferredConcurrency = {
  * the register's concurrent writes, and the element's concurrent lifecycle
  * effects (removes against adds and edits). The LWW winner of each register
  * stays in the record's registers exactly as the reducer chose it; these sets
- * only say which other writes raced it.
+ * only say which other writes raced it. A clear holds no value, so a clear that
+ * lost to a concurrent write is kept apart, as its event only (#1669): a later
+ * write names it, and no plurality counts it.
  *
  * A stored record's sets load on first use. Its hint says which sets can hold
  * a race, so a Reading of a register nothing raced never decodes them.
  */
 export default class ConeConcurrency {
   /** The sets, or until first use the loader that decodes them. */
-  #source: ConeConcurrencySets | (() => ConeConcurrencySets);
+  #source: HeldSets | (() => ConeConcurrencySets);
   readonly #hint: ConeConcurrencyHint;
 
   constructor(fields: ConeConcurrencySets | ConeDeferredConcurrency) {
@@ -76,6 +83,29 @@ export default class ConeConcurrency {
     return this.#loaded().registers.get(key) ?? ConeConcurrentSet.empty();
   }
 
+  /** Every register's overruled clears, in key order. */
+  get allOverruledClears(): ReadonlyMap<string, ConeOverruledClears> {
+    return new Map(this.#loaded().overruledClears);
+  }
+
+  /** The clears of one register that a concurrent write overruled and no later write observed. */
+  overruledClears(key: string): ConeOverruledClears {
+    return this.#loaded().overruledClears.get(key) ?? ConeOverruledClears.none();
+  }
+
+  /** This concurrency with `clears` as the overruled clears of one register. */
+  withOverruledClears(key: string, clears: ConeOverruledClears): ConeConcurrency {
+    if (clears.isEmpty() && this.overruledClears(key).isEmpty()) {
+      return this;
+    }
+    const overruledClears = new Map(this.#loaded().overruledClears);
+    overruledClears.delete(key);
+    if (!clears.isEmpty()) {
+      overruledClears.set(key, clears);
+    }
+    return new ConeConcurrency({ ...this.#loaded(), overruledClears });
+  }
+
   /** This concurrency after folding one register write observed as `observation`. */
   withRegisterWrite(key: string, write: ConeConcurrentValue, observation: ConeObservation): ConeConcurrency {
     if (!(write instanceof ConeConcurrentValue)) {
@@ -83,7 +113,7 @@ export default class ConeConcurrency {
     }
     const registers = new Map(this.#loaded().registers);
     registers.set(key, this.register(key).with(write, observation));
-    return new ConeConcurrency({ registers, lifecycle: this.lifecycle });
+    return new ConeConcurrency({ ...this.#loaded(), registers });
   }
 
   /** This concurrency after folding one register clear observed as `observation`. */
@@ -95,7 +125,7 @@ export default class ConeConcurrency {
     } else {
       registers.set(key, retired);
     }
-    return new ConeConcurrency({ registers, lifecycle: this.lifecycle });
+    return new ConeConcurrency({ ...this.#loaded(), registers });
   }
 
   /** This concurrency after folding one lifecycle effect observed as `observation`. */
@@ -103,26 +133,31 @@ export default class ConeConcurrency {
     if (!(event instanceof ConeLifecycleEvent)) {
       throw new ConeRecordError('Cone lifecycle writes must be lifecycle events');
     }
-    return new ConeConcurrency({ registers: this.#loaded().registers, lifecycle: this.lifecycle.with(event, observation) });
+    return new ConeConcurrency({ ...this.#loaded(), lifecycle: this.lifecycle.with(event, observation) });
   }
 
   isEmpty(): boolean {
-    return this.#loaded().registers.size === 0 && this.lifecycle.isEmpty();
+    const { registers, lifecycle, overruledClears } = this.#loaded();
+    return registers.size === 0 && lifecycle.isEmpty() && overruledClears.size === 0;
   }
 
   equals(other: ConeConcurrency): boolean {
     const left = this.#loaded();
     const right = other.#loaded();
-    return right.lifecycle.equals(left.lifecycle) && right.registers.size === left.registers.size
-      && [...right.registers].every(([key, set]) => left.registers.get(key)?.equals(set) === true);
+    return right.lifecycle.equals(left.lifecycle)
+      && sameEntries(left.registers, right.registers) && sameEntries(left.overruledClears, right.overruledClears);
   }
 
-  #loaded(): ConeConcurrencySets {
+  #loaded(): HeldSets {
     if (typeof this.#source === 'function') {
       this.#source = requireSets(this.#source());
     }
     return this.#source;
   }
+}
+
+function sameEntries<T extends { equals(other: T): boolean }>(left: ReadonlyMap<string, T>, right: ReadonlyMap<string, T>): boolean {
+  return right.size === left.size && [...right].every(([key, entry]) => left.get(key)?.equals(entry) === true);
 }
 
 function hintOf(sets: ConeConcurrencySets): ConeConcurrencyHint {
@@ -134,9 +169,13 @@ function hintOf(sets: ConeConcurrencySets): ConeConcurrencyHint {
   });
 }
 
-function requireSets(fields: ConeConcurrencySets): ConeConcurrencySets {
+function requireSets(fields: ConeConcurrencySets): HeldSets {
   requireLifecycleSet(fields.lifecycle);
-  return Object.freeze({ registers: requireRegisterSets(fields.registers), lifecycle: fields.lifecycle });
+  return Object.freeze({
+    registers: requireRegisterSets(fields.registers),
+    lifecycle: fields.lifecycle,
+    overruledClears: requireOverruledClears(fields.overruledClears ?? new Map<string, ConeOverruledClears>()),
+  });
 }
 
 function requireLifecycleSet(set: ConeConcurrentSet<ConeLifecycleEvent>): void {
@@ -164,6 +203,23 @@ function requireRegisterSets(
     }
   }
   return new Map([...registers].sort(([left], [right]) => compareStrings(left, right)));
+}
+
+function requireOverruledClears(clears: ReadonlyMap<string, ConeOverruledClears>): ReadonlyMap<string, ConeOverruledClears> {
+  requireClearMap(clears);
+  for (const [key, held] of clears) {
+    requireIdentity(key, 'register key');
+    if (!(held instanceof ConeOverruledClears) || held.isEmpty()) {
+      throw new ConeRecordError('Cone overruled clears must hold the clears of each register they name', { context: { key } });
+    }
+  }
+  return new Map([...clears].sort(([left], [right]) => compareStrings(left, right)));
+}
+
+function requireClearMap(clears: ReadonlyMap<string, ConeOverruledClears>): void {
+  if (!(clears instanceof Map)) {
+    throw new ConeRecordError('Cone overruled clears must be a Map');
+  }
 }
 
 function requireRegisterMap(registers: ReadonlyMap<string, ConeConcurrentSet<ConeConcurrentValue>>): void {
