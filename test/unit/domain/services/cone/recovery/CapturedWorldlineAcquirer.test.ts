@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { assert, describe, expect, it, vi } from 'vitest';
 import NodeQuestion from '../../../../../../src/domain/api/NodeQuestion.ts';
 import ObserverIdentity from '../../../../../../src/domain/api/ObserverIdentity.ts';
 import type OpticObservation from '../../../../../../src/domain/api/OpticObservation.ts';
@@ -213,7 +213,9 @@ describe('CapturedWorldlineAcquirer & Round 7 probes (M-A-1, M-A-2, M-A-3)', () 
     const refCap = await CapturedConeBasis.of(CRYPTO, LANE, { seedRevision: refHead.revision, tips: await refFeed.writerTips(LANE) });
 
     const closedAcq = new CapturedWorldlineAcquirer({ lane: LANE, store: refStore, feed: refFeed });
-    expect(await closedAcq.acquire(refCap)).toBeInstanceOf(ConeOwnedReferenceObstruction);
+    const refusedSeed = await closedAcq.acquire(refCap);
+    assert(refusedSeed instanceof ConeOwnedReferenceObstruction, 'the closed acquirer refuses the marked basis');
+    expect(refusedSeed.describe()).toContain(`cone basis ${ConeBasisHead.forLane(LANE).ref()} holds owned graph reference facts`);
 
     const publishSpy = vi.spyOn(refStore, 'publishBasis');
     const openAcq = new CapturedWorldlineAcquirer({ lane: LANE, store: refStore, feed: refFeed, admission: OPEN_ADMISSION });

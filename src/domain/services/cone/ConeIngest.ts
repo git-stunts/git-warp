@@ -212,10 +212,7 @@ export default class ConeIngest {
   }
 
   #markObstruction(basis: ConeBasis): ConeOwnedReferenceObstruction | null {
-    if (!basis.ownedReferences.holdsOwnedFacts) {
-      return null;
-    }
-    const refusal = this.#admission.markObstruction(`cone basis ${this.#scope.head.ref()}`);
+    const refusal = this.#admission.storedBasisObstruction(basis.ownedReferences, `cone basis ${this.#scope.head.ref()}`);
     return refusal === null ? null : new ConeOwnedReferenceObstruction(refusal);
   }
 

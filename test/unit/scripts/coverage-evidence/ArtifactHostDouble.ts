@@ -6,6 +6,8 @@ import type CoverageArtifactHost from '../../../../scripts/coverage-evidence/Cov
 import PullRequestHead from '../../../../scripts/coverage-evidence/PullRequestHead.ts';
 
 export const RUN_ID = 70;
+/** The base commit of the double's pull request. */
+export const PULL_REQUEST_BASE = 'c'.repeat(40);
 
 /**
  * A `CoverageArtifactHost` with one successful coverage artifact of `head`. Its download
@@ -30,7 +32,7 @@ export default class ArtifactHostDouble implements CoverageArtifactHost {
   }
 
   pullRequestHead(): PullRequestHead {
-    return new PullRequestHead({ headSha: this.head, baseRef: 'main' });
+    return new PullRequestHead({ headSha: this.head, baseSha: PULL_REQUEST_BASE });
   }
 
   download(artifact: CoverageArtifact, directory: string): void {
