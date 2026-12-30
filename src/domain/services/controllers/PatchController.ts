@@ -470,6 +470,9 @@ export default class PatchController {
       throw new QueryError('Invalid state: must be a valid WarpState object', { code: QueryError.E_INVALID_STATE });
     }
 
+    // An outside state is a starting state too: the host decides on its owned references before the merge (#1651).
+    h._referenceAdmission.requireState(otherState.references);
+
     const beforeNodes = h._cachedState.nodeAlive.elements().length;
     const beforeEdges = h._cachedState.edgeAlive.elements().length;
     const beforeFrontierSize = h._cachedState.observedFrontier.size;
