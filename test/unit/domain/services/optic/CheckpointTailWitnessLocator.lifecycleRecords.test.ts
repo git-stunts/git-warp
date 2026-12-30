@@ -140,17 +140,14 @@ describe('checkpoint-tail property reads with node lifecycle records in the chec
 });
 
 describe('checkpoint-tail property reads the records cannot decide', () => {
-  it('refuses when a tail remove may leave the node without a live add', async () => {
+  it('gives no value when a tail remove leaves the node without a live add', async () => {
     const scenario: HarnessScenario = {
       checkpoint: SINGLE_WRITER_READD.checkpoint,
       tail: [{ writer: 'A', lamport: 3, sha: 'aaaa0003', ops: [remove(['A', 1])] }],
     };
     expect(materializedValue(scenario)).toBeNull();
 
-    await expect(tailRead(scenario)).resolves.toEqual({
-      kind: 'refused',
-      reason: 'tail-node-remove-needs-raw-liveness-witnesses',
-    });
+    await expect(tailRead(scenario)).resolves.toEqual({ kind: 'value', value: null });
   });
 
   it('does not restore a cleared checkpoint register when a concurrent tail add survives', async () => {

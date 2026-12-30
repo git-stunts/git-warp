@@ -29,6 +29,12 @@ import ResolvedObservation from '../../../src/domain/services/custody/ResolvedOb
 import Patch from '../../../src/domain/types/Patch.ts';
 import EdgeAdd from '../../../src/domain/types/ops/EdgeAdd.ts';
 import NodeAdd from '../../../src/domain/types/ops/NodeAdd.ts';
+import NodePropSet from '../../../src/domain/types/ops/NodePropSet.ts';
+import PropSet from '../../../src/domain/types/ops/PropSet.ts';
+import PropertyClear from '../../../src/domain/types/ops/PropertyClear.ts';
+import ConeConcurrency from '../../../src/domain/services/cone/ConeConcurrency.ts';
+import ConeNodeRecord from '../../../src/domain/services/cone/ConeNodeRecord.ts';
+import ConeRecordKey from '../../../src/domain/services/cone/ConeRecordKey.ts';
 import { buildConeRetainedRef } from '../../../src/domain/utils/ConeRefLayout.ts';
 import { buildWriterRef } from '../../../src/domain/utils/RefLayout.ts';
 import ConeRecordCborCodec from '../../../src/infrastructure/adapters/ConeRecordCborCodec.ts';
@@ -36,7 +42,7 @@ import { CborCodec } from '../../../src/infrastructure/codecs/CborCodec.ts';
 import GitConePatchFeedAdapter from '../../../src/infrastructure/adapters/GitConePatchFeedAdapter.ts';
 import GitConeRecordStoreAdapter, { CONE_TRIE_LAYOUT } from '../../../src/infrastructure/adapters/GitConeRecordStoreAdapter.ts';
 import { composed, disposeWarpFixtures, git, GRAPH, open, repository, retained } from '../../helpers/WarpWriteFixture.ts';
-import { LAYOUT_7_MARKER, LAYOUT_8_MARKER, LAYOUT_9_MARKER } from '../../helpers/coneLayoutMarkers.ts';
+import { LAYOUT_10_MARKER, LAYOUT_7_MARKER, LAYOUT_8_MARKER, LAYOUT_9_MARKER } from '../../helpers/coneLayoutMarkers.ts';
 import { directoryRoots } from '../../helpers/selectionDirectoryFixtures.ts';
 import { appendChains, copyOf, disposeWriterChainSeeds, poolOf } from '../../helpers/WriterChainSeed.ts';
 
@@ -104,7 +110,7 @@ function evidenceRefs(path: string): string[] {
 /** The published archive transaction, with `REHEARSAL` and `LANE` bound to its two arguments. */
 async function archiveTransaction(): Promise<string> {
   const operations = await readFile(new URL('../../../docs/operations/README.md', import.meta.url), 'utf8');
-  const block = /<!-- cone-layout-10-archive-head -->\n```bash\n([\s\S]+?)\n```/.exec(operations)?.[1];
+  const block = /<!-- cone-layout-11-archive-head -->\n```bash\n([\s\S]+?)\n```/.exec(operations)?.[1];
   if (block === undefined) {
     throw new Error('the operator instructions must provide the exact archive transaction');
   }
@@ -113,12 +119,12 @@ async function archiveTransaction(): Promise<string> {
 
 /** Execute the published transaction on this disposable copy. */
 async function archiveDerivedHead(path: string): Promise<void> {
-  execFileSync('bash', ['-c', await archiveTransaction(), 'cone-layout-10-archive-head', path, GRAPH], { cwd: path });
+  execFileSync('bash', ['-c', await archiveTransaction(), 'cone-layout-11-archive-head', path, GRAPH], { cwd: path });
 }
 
 /** Runs the published transaction and returns its exit status and its own output, without the script text. */
 async function attemptArchive(path: string): Promise<Readonly<{ status: number | null; stdout: string; stderr: string }>> {
-  const run = spawnSync('bash', ['-c', await archiveTransaction(), 'cone-layout-10-archive-head', path, GRAPH], {
+  const run = spawnSync('bash', ['-c', await archiveTransaction(), 'cone-layout-11-archive-head', path, GRAPH], {
     cwd: path, encoding: 'utf8',
   });
   return { status: run.status, stdout: run.stdout, stderr: run.stderr };
@@ -265,6 +271,23 @@ async function appendRawPatch(path: string, patch: Patch): Promise<string> {
       return (await services.patchJournal.appendPatch({
         patch, graph: GRAPH, writer: patch.writer, targetRef, expectedHead, parent: expectedHead, attachments: [],
       })).sha;
+    } finally {
+      await services.materializations.close();
+    }
+  } finally {
+    await storage.close();
+  }
+}
+
+async function withFeed<T>(path: string, read: (feed: GitConePatchFeedAdapter) => Promise<T>): Promise<T> {
+  const storage = await GitStorage.open({ cwd: path });
+  try {
+    const ports = getDefaultRuntimeHostNodePorts();
+    const services = await resolveWarpStorage(storage).runtimeStorage.createRuntimeStorageServices({
+      timelineName: GRAPH, codec: ports.codec, crypto: ports.crypto, commitMessageCodec: ports.commitMessageCodec,
+    });
+    try {
+      return await read(new GitConePatchFeedAdapter({ history: resolveConeWrites(storage).history, journal: services.patchJournal, commitMessageCodec: ports.commitMessageCodec }));
     } finally {
       await services.materializations.close();
     }
@@ -495,7 +518,7 @@ it('recovers an epoch-bearing current-layout head without a witness blob through
   const refused = await attemptArchive(healthy);
   expect(refused.status).toBe(1);
   expect(refused.stdout).toBe('');
-  expect(refused.stderr).toBe(`Refusing to archive ${HEAD.ref()}: the head is not layout 6/7/8/9, pre-epoch layout 10, or layout 10 without a witness blob\n`);
+  expect(refused.stderr).toBe(`Refusing to archive ${HEAD.ref()}: the head is not layout 6/7/8/9/10, pre-epoch layout 11, or layout 11 without a witness blob\n`);
   expect(target(healthy, HEAD.ref())).toBe(healthyHead);
   expect(git(healthy, ['for-each-ref', 'refs/warp-recovery/'])).toBe('');
 }, 120_000);
@@ -554,7 +577,7 @@ it('refuses a complete layout-8 head, which has no edge posting lists, and rebui
   expect((await recoveredObs.receipt).status).toBe('completed');
   await recoveredWarp.close();
 
-  // One rebuild from the writer chains gives the records that a layout-10 fold wrote, posting lists included.
+  // One rebuild from the writer chains gives the records that a current fold wrote, posting lists included.
   const rebuiltHead = target(source, HEAD.ref());
   expect(git(source, ['cat-file', 'blob', `${rebuiltHead}:layout`])).toBe(CONE_TRIE_LAYOUT.trimEnd());
   expect(git(source, ['rev-parse', `${rebuiltHead}:records`])).toBe(currentRecords);
@@ -571,7 +594,7 @@ const RECORD_CODEC = new ConeRecordCborCodec(new CborCodec());
 const PRESENCE_ROOTS: ReadonlySet<string> = new Set((['node', 'edge'] as const)
   .flatMap((set) => directoryRoots({ index: SelectionIndex.content(), set })).map((address) => address.key().toString()));
 
-/** True for a record that only layout 10 writes: a presence block or a record of a shared presence directory. */
+/** True for a record that no layout before 10 writes: a presence block or a record of a shared presence directory. */
 function isPresenceEntry(path: string, entry: string): boolean {
   const oid = entry.split('\t')[0]?.split(' ')[2] ?? '';
   const record = RECORD_CODEC.decode(new Uint8Array(execFileSync('git', ['cat-file', 'blob', oid], { cwd: path })));
@@ -646,7 +669,7 @@ it('refuses a complete layout-9 head, which has no presence blocks, and rebuilds
   expect(target(source, HEAD.ref())).toBe('');
   expect(target(source, ARCHIVE)).toBe(layoutNine);
 
-  // The repeated fold gives the records that the uninterrupted layout-10 folds wrote, presence records included.
+  // The repeated fold gives the records that the uninterrupted folds wrote, presence records included.
   await withCone(source, async (lane, store) => {
     const basis = await advance(lane);
     const reader = new PresenceSelectionReader(store);
@@ -662,4 +685,79 @@ it('refuses a complete layout-9 head, which has no presence blocks, and rebuilds
   expect(target(source, strandRef)).toBe(layoutNine);
   expect(target(source, `refs/warp-recovery/${GRAPH}/cone-strands/s1/head`)).toBe(layoutNine);
   expect(await resolveReceiptCore(source, coordinate)).toEqual(core);
+}, 120_000);
+
+/**
+ * Rewrites the lane head as a build before #1669 wrote it: the layout-10
+ * marker, and a record of `node` without its overruled clears.
+ */
+async function replaceWithLayoutTen(path: string, node: string): Promise<string> {
+  const root = await withCone(path, async (_lane, store) => {
+    const stored = await store.readBasis(HEAD);
+    assert(stored !== null, 'expected a published head');
+    const key = ConeRecordKey.forNode(node);
+    const record = (await store.readRecords(stored.basis.root, [key])).get(key);
+    assert(record instanceof ConeNodeRecord, 'expected the node record');
+    expect(record.concurrency.allOverruledClears.size).toBe(1);
+    const { registers, lifecycle } = record.concurrency;
+    return (await store.writeRecords(stored.basis.root, [record.withConcurrency(new ConeConcurrency({ registers, lifecycle }))])).revision();
+  });
+  const storage = await GitStorage.open({ cwd: path });
+  try {
+    const { history } = resolveConeWrites(storage);
+    const kept = git(path, ['ls-tree', HEAD.ref()]).split('\n').filter((entry) => !entry.endsWith('\tlayout') && !entry.endsWith('\trecords'));
+    const marker = await history.writeBlob(LAYOUT_10_MARKER);
+    const layoutTen = await history.writeTree([...kept, `100644 blob ${marker}\tlayout`, `040000 tree ${root}\trecords`]);
+    await history.updateRef(HEAD.ref(), layoutTen);
+    return layoutTen;
+  } finally {
+    await storage.close();
+  }
+}
+
+/** The patches that the last property write of `writer` names as its previous events. */
+async function linkOf(path: string, writer: string): Promise<readonly string[]> {
+  return await withFeed(path, async (feed) => {
+    const range = await feed.patchesAfter(GRAPH, writer, { fromSha: null, toSha: git(path, ['rev-parse', buildWriterRef(GRAPH, writer)]) });
+    assert('entries' in range, 'expected writer chain entries');
+    const [set] = range.entries.at(-1)?.patch.ops ?? [];
+    assert((set instanceof NodePropSet || set instanceof PropSet) && set.previous !== undefined, 'expected a property write with a link');
+    return set.previous.map((event) => event.patchSha);
+  });
+}
+
+it('refuses a layout-10 head, which lost an overruled clear, and names that clear in the first write after the rebuild (#1678)', async () => {
+  const source = await repository();
+  const seeded = await open(source);
+  retained(await seeded.as('alice').execute(intent.node.add({ subject: 'x' })));
+  await seeded.close();
+  // Two writers that did not see each other: the set wins in event order, so it overrules the clear.
+  const cleared = await appendRawPatch(source, new Patch({ writer: 'bob', lamport: 2, context: {}, ops: [new PropertyClear('x', 'k')] }));
+  const winner = await appendRawPatch(source, new Patch({ writer: 'carol', lamport: 3, context: {}, ops: [new NodePropSet('x', 'k', 'won')] }));
+  await withCone(source, advance);
+  const currentRecords = git(source, ['rev-parse', `${HEAD.ref()}:records`]);
+  const layoutTen = await replaceWithLayoutTen(source, 'x');
+  expect(git(source, ['rev-parse', `${layoutTen}:records`])).not.toBe(currentRecords);
+  const evidence = evidenceRefs(source);
+
+  // The old head serves no read and no write, and neither of them rebuilds it.
+  const blocked = await open(source);
+  const refused = await Optic(blocked.forObserver(OBSERVER)).forPurpose(PURPOSE).node('x').read();
+  await expect(Array.fromAsync(refused)).resolves.toEqual([]);
+  expect((await refused.receipt).status).toBe('failed');
+  await expect(blocked.as('dana').execute(intent.property.set({ subject: 'x', key: 'k', value: 'next' }))).rejects.toMatchObject({
+    code: 'E_CONE_LAYOUT_UNSUPPORTED', context: { ref: HEAD.ref(), layout: LAYOUT_10_MARKER },
+  });
+  await blocked.close();
+  expect(target(source, HEAD.ref())).toBe(layoutTen);
+  // The refused write published nothing. It only reserved numbers for its writer.
+  expect(evidenceRefs(source).filter((entry) => !entry.includes('/allocation/dana '))).toEqual(evidence);
+
+  await archiveDerivedHead(source);
+  expect(target(source, ARCHIVE)).toBe(layoutTen);
+  const recovered = await open(source);
+  retained(await recovered.as('dana').execute(intent.property.set({ subject: 'x', key: 'k', value: 'next' })));
+  await recovered.close();
+  expect(git(source, ['cat-file', 'blob', `${HEAD.ref()}:layout`])).toBe(CONE_TRIE_LAYOUT.trimEnd());
+  expect([...await linkOf(source, 'dana')].sort()).toEqual([cleared, winner].sort());
 }, 120_000);

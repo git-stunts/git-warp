@@ -1,4 +1,3 @@
-import { encodeDot } from '../../crdt/Dot.ts';
 import NodeAdd from '../../types/ops/NodeAdd.ts';
 import NodeRemove from '../../types/ops/NodeRemove.ts';
 import { EventId } from '../../utils/EventId.ts';
@@ -11,54 +10,50 @@ import {
   type NodeLifecycleEvents,
   type NodeLifecycleSource,
 } from '../state/NodeLifecycle.ts';
+import CheckpointTailNodeDots, { type CheckpointNodeLiveness, type TailNodeLiveness } from './CheckpointTailNodeDots.ts';
 import type { CheckpointTailPatchEntry } from './CheckpointTailOpticSource.ts';
 
-/** How liveness stands after the tail: known, or dependent on dots the checkpoint does not show. */
-export type TailNodeLiveness = 'alive' | 'dead' | 'undecided';
-
 /**
- * What the tail does to one node's lifecycle: its adds and removes, in the
- * order they arrive, and the dots they add and remove.
+ * What the tail does to one node: its adds and the removes that name it, in
+ * the order they arrive, and the node dots of the tail. A remove that names
+ * another node can delete a dot of this one (#1120). Such a remove does not touch this node's lifecycle records, which the
+ * reducers keep for the named node.
  */
 export default class CheckpointTailNodeScan {
   readonly #adds: readonly EventId[];
   readonly #removes: readonly EventId[];
-  readonly #addedDots: ReadonlySet<string>;
-  readonly #removedDots: ReadonlySet<string>;
+  readonly #nodeId: string;
+  readonly #dots: CheckpointTailNodeDots;
 
   private constructor(fields: {
     readonly adds: readonly EventId[];
     readonly removes: readonly EventId[];
-    readonly addedDots: ReadonlySet<string>;
-    readonly removedDots: ReadonlySet<string>;
+    readonly nodeId: string;
+    readonly dots: CheckpointTailNodeDots;
   }) {
     this.#adds = fields.adds;
     this.#removes = fields.removes;
-    this.#addedDots = fields.addedDots;
-    this.#removedDots = fields.removedDots;
+    this.#nodeId = fields.nodeId;
+    this.#dots = fields.dots;
     Object.freeze(this);
   }
 
-  /** Scans every add of the node and every remove that observed one of its dots. */
+  /** Scans every add of the node and every remove that lists a dot. */
   static scan(entries: readonly CheckpointTailPatchEntry[], nodeId: string): CheckpointTailNodeScan {
     const adds: EventId[] = [];
     const removes: EventId[] = [];
-    const addedDots = new Set<string>();
-    const removedDots = new Set<string>();
     for (const entry of entries) {
       entry.patch.ops.forEach((rawOp, opIndex) => {
         const op = normalizeRawOp(rawOp);
         const eventId = new EventId(entry.patch.lamport, entry.patch.writer, entry.sha, opIndex);
         if (isNodeAdd(op, nodeId)) {
           adds.push(eventId);
-          addedDots.add(encodeDot(op.dot));
-        } else if (isObservedNodeRemove(op, nodeId)) {
+        } else if (isObservedNodeRemove(op) && op.node === nodeId) {
           removes.push(eventId);
-          op.observedDots.forEach((dot) => removedDots.add(dot));
         }
       });
     }
-    return new CheckpointTailNodeScan({ adds, removes, addedDots, removedDots });
+    return new CheckpointTailNodeScan({ adds, removes, nodeId, dots: CheckpointTailNodeDots.of(entries) });
   }
 
   hasAdd(): boolean {
@@ -77,22 +72,9 @@ export default class CheckpointTailNodeScan {
     return lifecycle;
   }
 
-  /**
-   * Liveness after the tail. A tail add whose dot neither a tail remove
-   * observed nor the checkpoint holds a tombstone for keeps the node live;
-   * a checkpoint tombstone makes a tail add with that dot dead, as it does
-   * in the full state. Without a live tail add, a tail remove may or may not
-   * have observed every live dot of the checkpoint, which only the
-   * checkpoint's dots decide, unless the node was not live there.
-   */
-  livenessAfter(checkpointAlive: boolean, checkpointTombstones: ReadonlySet<string>): TailNodeLiveness {
-    if ([...this.#addedDots].some((dot) => !this.#removedDots.has(dot) && !checkpointTombstones.has(dot))) {
-      return 'alive';
-    }
-    if (this.#removes.length === 0 || !checkpointAlive) {
-      return checkpointAlive ? 'alive' : 'dead';
-    }
-    return 'undecided';
+  /** Liveness after the tail; see CheckpointTailNodeDots. */
+  livenessAfter(checkpoint: CheckpointNodeLiveness): TailNodeLiveness {
+    return this.#dots.livenessOf(this.#nodeId, checkpoint);
   }
 }
 
@@ -102,7 +84,7 @@ function isNodeAdd(op: NormalizedOperation, nodeId: string): op is NodeAdd {
   return op instanceof NodeAdd && op.node === nodeId;
 }
 
-/** A remove that observed none of the node's dots removes nothing and records nothing. */
-function isObservedNodeRemove(op: NormalizedOperation, nodeId: string): op is NodeRemove {
-  return op instanceof NodeRemove && op.node === nodeId && op.observedDots.length > 0;
+/** A remove that lists no dots removes nothing and records nothing. */
+export function isObservedNodeRemove(op: NormalizedOperation): op is NodeRemove {
+  return op instanceof NodeRemove && op.observedDots.length > 0;
 }

@@ -28,6 +28,7 @@ import type WarpState from '../../../src/domain/services/state/WarpState.ts';
 import Patch from '../../../src/domain/types/Patch.ts';
 import NodeAdd from '../../../src/domain/types/ops/NodeAdd.ts';
 import NodeRemove from '../../../src/domain/types/ops/NodeRemove.ts';
+import { rebuildCheckpoint } from '../../helpers/GitCheckpointRebuildFixture.ts';
 import {
   appendJournalPatch,
   inGitRepo,
@@ -51,6 +52,13 @@ const yanAddsN1 = new Patch({
 const zedAddsN3 = new Patch({
   writer: 'zed', lamport: 3, context: {},
   ops: [new NodeAdd('n3', new Dot('zed', 3))],
+});
+
+const zedAddsN1 = new Patch({ writer: 'zed', lamport: 1, context: {}, ops: [new NodeAdd('n1', new Dot('zed', 1))] });
+/** Malformed history (#1022): `n2` repeats the dot of the removed `n1`. `n3` has the dot after it. */
+const zedAddsOthers = new Patch({
+  writer: 'zed', lamport: 3, context: {},
+  ops: [new NodeAdd('n2', new Dot('zed', 1)), new NodeAdd('n3', new Dot('zed', 2))],
 });
 
 function reducerAlive(patches: readonly Patch[], nodeId: string): boolean {
@@ -158,6 +166,34 @@ describe('checkpoint-tail node read after an early remove on Git storage (#1119)
     expect(await readAfterCheckpointAndTail([abeRemovesN1], [zedAdds], 'n1')).toEqual(REMOVED);
   });
 
+  it.each(['checkpoint', 'rebuild'] as const)('refuses a tail add whose dot the %s holds tombstoned under another node (#1648)', { timeout: 60000 }, async (producer) => {
+    expect(reducerAlive([zedAddsN1, abeRemovesN1, zedAddsOthers], 'n2')).toBe(false);
+    expect(reducerAlive([zedAddsN1, abeRemovesN1, zedAddsOthers], 'n3')).toBe(true);
+    await inGitRepo('checkpoint-tail-dot-limits', async (cwd) => {
+      await withHost(cwd, 'init', async () => { /* writes the substrate marker */ });
+      const zed = await appendJournalPatch(cwd, zedAddsN1);
+      const tips = new Map([['abe', await appendJournalPatch(cwd, abeRemovesN1)], ['zed', zed]]);
+      if (producer === 'rebuild') {
+        await rebuildCheckpoint(cwd, tips);
+      } else {
+        await withHost(cwd, 'reader', async (host) => {
+          await host.materialize();
+          await host.createCheckpoint();
+        });
+      }
+      await appendJournalPatch(cwd, zedAddsOthers, zed);
+      await withHost(cwd, 'reader', async (host) => {
+        await expect(host.worldline().optic().node('n2').read()).rejects.toMatchObject({
+          code: 'E_OPTIC_NO_BOUNDED_BASIS',
+          context: { reason: 'tail-node-add-needs-checkpoint-lifecycle-witnesses' },
+        });
+        expect(await host.worldline().optic().node('n3').read()).toMatchObject({
+          alive: true, readIdentity: { kind: 'checkpoint-tail-read' },
+        });
+      });
+    });
+  });
+
   it('agrees with materialize on node and property reads after the removing writer is fetched and checkpointed first', { timeout: 120000 }, async () => {
     const seen = await inGitRepo('checkpoint-tail-early-remove-origin', async (origin) => await inGitRepo('checkpoint-tail-early-remove-replica', async (replica) => {
       await withHost(origin, 'zed', async (host) => {
@@ -200,5 +236,31 @@ describe('checkpoint-tail node read after an early remove on Git storage (#1119)
       materializedAlive: false,
       materializedProp: null,
     });
+  });
+
+  it('answers for a node that a sync brought without its patch, after an ordinary remove of another node (#1648)', { timeout: 120_000 }, async () => {
+    await inGitRepo('synced-node-origin', async (origin) => await inGitRepo('synced-node-replica', async (replica) => {
+      await withHost(origin, 'zed', async (host) => {
+        await (await host.createPatch()).addNode('synced').setProperty('synced', 'k', 'v').commit();
+      });
+      await withHost(replica, 'bea', async (host) => {
+        await (await host.createPatch()).addNode('other').commit();
+        await host.materialize();
+        await withHost(origin, 'peer', async (peer) => { await host._syncController.syncWith(peer._syncController); });
+        await host.createCheckpoint();
+      });
+      await withHost(replica, 'bea', async (host) => {
+        await host.materialize();
+        await (await host.createPatch()).removeNode('other').commit();
+      });
+      await withHost(replica, 'reader', async (host) => {
+        const synced = host.worldline().optic().node('synced');
+        expect(await synced.read()).toMatchObject({ alive: true });
+        expect(await synced.prop('k').read()).toMatchObject({ value: 'v' });
+        expect(await host.worldline().optic().node('other').read()).toMatchObject({ alive: false });
+        const state = await host.materialize();
+        expect(['synced', 'other'].map((node) => state.nodeAlive.contains(node))).toEqual([true, false]);
+      });
+    }));
   });
 });

@@ -7,6 +7,7 @@ import CheckpointTailOpticSource, {
   type CheckpointTailPatchEntry,
 } from '../../../../../src/domain/services/optic/CheckpointTailOpticSource.ts';
 import CheckpointTailAdmissionBinding from '../../../../../src/domain/services/optic/CheckpointTailAdmissionBinding.ts';
+import type Patch from '../../../../../src/domain/types/Patch.ts';
 import ReferenceAdmissionPolicy from '../../../../../src/domain/services/ReferenceAdmissionPolicy.ts';
 import { OPEN_ADMISSION } from '../../graph/reference/referenceAttachHarness.ts';
 import defaultCodec from '../../../../../src/infrastructure/codecs/CborCodec.ts';
