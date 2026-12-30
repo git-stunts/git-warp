@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import {
   makeFixture,
   toAdjacencyMaps,
@@ -7,6 +7,7 @@ import {
 } from '../../helpers/fixtureDsl.ts';
 import MaterializedViewService from '../../../src/domain/services/MaterializedViewService.ts';
 import MockIndexStorage from '../../helpers/MockIndexStorage.ts';
+import AdjacencyNeighborProvider from '../../../src/domain/services/query/AdjacencyNeighborProvider.ts';
 
 describe('fixtureDsl helpers', () => {
   it('makeFixture throws when props reference unknown nodes', () => {
@@ -106,5 +107,72 @@ describe('fixtureDsl helpers', () => {
     const { propertyReader } = service.build(state);
     const props = await propertyReader.getNodeProps('A');
     expect(props).toEqual({ status: 'newer' });
+  });
+});
+
+describe('runCrossProvider outcomes', () => {
+  const emptyProvider = () => new AdjacencyNeighborProvider({
+    outgoing: new Map(),
+    incoming: new Map(),
+    aliveNodes: new Set(),
+  });
+  const twoProviders = () => [
+    { name: 'first', provider: emptyProvider() },
+    { name: 'second', provider: emptyProvider() },
+  ];
+
+  it.each([
+    { value: null, shown: 'null' },
+    { value: false, shown: 'false' },
+    { value: 0, shown: '0' },
+    { value: undefined, shown: 'undefined' },
+    { value: '', shown: '' },
+  ])('treats returned and thrown "$shown" as different outcomes', async ({ value }) => {
+    const run = vi.fn().mockResolvedValueOnce(value).mockRejectedValueOnce(value);
+
+    await expect(runCrossProvider({ providers: twoProviders(), run, assert: () => {} }))
+      .rejects.toThrow(/Provider mismatch: 'first' returned but 'second' threw/);
+  });
+
+  it.each([null, false, 0, undefined, ''])('hands matching thrown %j to the assertion', async (value) => {
+    const run = vi.fn().mockRejectedValue(value);
+    const assert = vi.fn();
+
+    await runCrossProvider({ providers: twoProviders(), run, assert });
+
+    expect(assert.mock.calls).toEqual([[value], [value]]);
+  });
+
+  it('names the provider whose falsy throw the assertion rejects', async () => {
+    const run = vi.fn().mockRejectedValue(null);
+    const assert = () => { throw new Error('not expected'); };
+
+    await expect(runCrossProvider({ providers: twoProviders(), run, assert }))
+      .rejects.toThrow("Provider 'first' threw unexpectedly: null");
+  });
+
+  it('keeps checking matching and differing returned values', async () => {
+    const assert = vi.fn();
+    await runCrossProvider({ providers: twoProviders(), run: vi.fn().mockResolvedValue([1]), assert });
+    expect(assert.mock.calls).toEqual([[[1]], [[1]]]);
+
+    const run = vi.fn().mockResolvedValueOnce([1]).mockResolvedValueOnce([2]);
+    await expect(runCrossProvider({ providers: twoProviders(), run, assert: () => {} }))
+      .rejects.toThrow(/'first' and 'second' returned different results/);
+  });
+
+  it('keeps checking differing failures and names both', async () => {
+    const run = vi.fn().mockRejectedValueOnce(0).mockRejectedValueOnce(false);
+
+    await expect(runCrossProvider({ providers: twoProviders(), run, assert: () => {} }))
+      .rejects.toThrow("'first' threw number 0 but 'second' threw boolean false");
+  });
+
+  it('refuses to report equivalence with no providers', async () => {
+    const run = vi.fn();
+
+    await expect(runCrossProvider({ providers: [], run, assert: () => {} }))
+      .rejects.toThrow('runCrossProvider requires at least one provider');
+    expect(run).not.toHaveBeenCalled();
   });
 });

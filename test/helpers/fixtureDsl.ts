@@ -568,12 +568,57 @@ export function makeNodeWeightFn(weights, defaultWeight = 1) {
 
 // ── Utility: cross-provider equivalence runner ──────────────────────────────
 
-type CrossProviderResult = { name: string; result: unknown; error: unknown };
+/** One provider's run, tagged by how it ended so a thrown value never passes for a returned one. */
+type CrossProviderOutcome =
+  | { name: string; threw: false; value: unknown }
+  | { name: string; threw: true; error: unknown };
+
+function describeThrown(error: unknown): string {
+  const { name, message } = normalizeError(error);
+  return `${name} ${message}`;
+}
+
+function assertSameOutcome(baseline: CrossProviderOutcome, current: CrossProviderOutcome): void {
+  if (baseline.threw && current.threw) {
+    const baseErr = normalizeError(baseline.error);
+    const curErr = normalizeError(current.error);
+    if (baseErr.name !== curErr.name || baseErr.message !== curErr.message) {
+      throw new Error(
+        `Provider mismatch: '${baseline.name}' threw ${describeThrown(baseline.error)} but '${current.name}' threw ${describeThrown(current.error)}`
+      );
+    }
+    return;
+  }
+  if (baseline.threw || current.threw) {
+    throw new Error(
+      `Provider mismatch: '${baseline.name}' ${baseline.threw ? 'threw' : 'returned'} but '${current.name}' ${current.threw ? 'threw' : 'returned'}`
+    );
+  }
+  try {
+    deepStrictEqual(current.value, baseline.value);
+  } catch {
+    throw new Error(
+      `Provider mismatch: '${baseline.name}' and '${current.name}' returned different results`
+    );
+  }
+}
+
+function assertOutcome(outcome: CrossProviderOutcome, assert: (result: unknown) => void): void {
+  try {
+    assert(outcome.threw ? outcome.error : outcome.value);
+  } catch (failure) {
+    // If one throws, the assertion must expect a throw.
+    throw new Error(outcome.threw
+      ? `Provider '${outcome.name}' threw unexpectedly: ${normalizeError(outcome.error).message}`
+      : `Provider '${outcome.name}' failed assertion: ${normalizeError(failure).message}`);
+  }
+}
 
 /**
  * Runs an algorithm test function against multiple providers,
- * asserting identical results. Use in every algorithm test to
- * enforce cross-provider equivalence.
+ * asserting identical outcomes: the same returned value, or a matching
+ * thrown value. At least one provider is required. Use in every algorithm
+ * test to enforce cross-provider equivalence.
  */
 export async function runCrossProvider({ providers, run, assert }: {
   fixture?: GraphFixture;
@@ -581,67 +626,31 @@ export async function runCrossProvider({ providers, run, assert }: {
   run: (engine: import('../../src/domain/services/query/GraphTraversal.ts').default) => Promise<unknown>;
   assert: (result: unknown) => void;
 }) {
-  const results: CrossProviderResult[] = [];
+  if (providers.length === 0) {
+    throw new Error('runCrossProvider requires at least one provider');
+  }
+  const outcomes: CrossProviderOutcome[] = [];
   for (const { name, provider } of providers) {
     const { default: GraphTraversal } = await import('../../src/domain/services/query/GraphTraversal.ts');
     const engine = new GraphTraversal({ provider });
     try {
-      const result = await run(engine);
-      results.push({ name, result, error: null });
-    } catch (err) {
-      results.push({ name, result: null, error: err });
+      outcomes.push({ name, threw: false, value: await run(engine) });
+    } catch (error) {
+      outcomes.push({ name, threw: true, error });
     }
   }
 
   // Enforce provider-to-provider equivalence before running per-provider assertions.
-  if (results.length > 1) {
-    const baseline = results[0];
-    if (baseline != null) {
-      for (const current of results.slice(1)) {
-        const baselineErrored = Boolean(baseline.error);
-        const currentErrored = Boolean(current.error);
-        if (baselineErrored !== currentErrored) {
-          throw new Error(
-            `Provider mismatch: '${baseline.name}' ${baselineErrored ? 'threw' : 'returned'} but '${current.name}' ${currentErrored ? 'threw' : 'returned'}`
-          );
-        }
-        if (baselineErrored && currentErrored) {
-          const baseErr = normalizeError(baseline.error);
-          const curErr = normalizeError(current.error);
-          if (baseErr.name !== curErr.name || baseErr.message !== curErr.message) {
-            throw new Error(
-              `Provider mismatch: '${baseline.name}' and '${current.name}' threw different errors`
-            );
-          }
-          continue;
-        }
-        try {
-          deepStrictEqual(current.result, baseline.result);
-        } catch {
-          throw new Error(
-            `Provider mismatch: '${baseline.name}' and '${current.name}' returned different results`
-          );
-        }
-      }
+  const [baseline, ...others] = outcomes;
+  if (baseline !== undefined) {
+    for (const current of others) {
+      assertSameOutcome(baseline, current);
     }
   }
 
   // All providers must produce same outcome
-  for (const { name, result, error } of results) {
-    if (error) {
-      // If one throws, verify the assertion expects a throw
-      try {
-        assert(error);
-      } catch {
-        throw new Error(`Provider '${name}' threw unexpectedly: ${(error as Error).message}`);
-      }
-    } else {
-      try {
-        assert(result);
-      } catch (e) {
-        throw new Error(`Provider '${name}' failed assertion: ${(e as Error).message}`);
-      }
-    }
+  for (const outcome of outcomes) {
+    assertOutcome(outcome, assert);
   }
 }
 
