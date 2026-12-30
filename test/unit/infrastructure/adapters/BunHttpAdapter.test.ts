@@ -1,3 +1,4 @@
+import { setImmediate as nextTurn } from 'node:timers/promises';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import BunHttpAdapter from '../../../../src/infrastructure/adapters/BunHttpAdapter.ts';
 import HttpServerPort, { type HttpRequest } from '../../../../src/ports/HttpServerPort.ts';
@@ -12,7 +13,7 @@ function createMockBunServe() {
     const mockServer: any = {
     port: 0,
     hostname: '0.0.0.0',
-    stop: vi.fn(),
+    stop: vi.fn(() => Promise.resolve()),
     requestIP: vi.fn(() => ({ address: '203.0.113.40', family: 'IPv4', port: 50123 })),
   };
 
@@ -223,7 +224,7 @@ describe('BunHttpAdapter', () => {
   });
 
   describe('close', () => {
-    it('calls server.stop()', () => {
+    it('calls server.stop()', async () => {
       const { serve, mockServer } = createMockBunServe();
       (globalThis).Bun = { serve };
 
@@ -233,6 +234,7 @@ describe('BunHttpAdapter', () => {
 
       const cb = vi.fn();
       server.close(cb);
+      await nextTurn();
 
       expect(mockServer.stop).toHaveBeenCalledOnce();
       expect(cb).toHaveBeenCalledOnce();
@@ -259,6 +261,144 @@ describe('BunHttpAdapter', () => {
       server.listen(5002);
 
       expect(() => server.close()).not.toThrow();
+    });
+
+    /** A listening server whose stop settles only when the test settles it. */
+    function listenWithDeferredStop() {
+      const { serve, mockServer } = createMockBunServe();
+      globalThis.Bun = { serve };
+      const stopping = Promise.withResolvers<void>();
+      mockServer.stop.mockReturnValue(stopping.promise);
+      const server = new BunHttpAdapter().createServer(vi.fn());
+      server.listen(5003);
+      return { server, mockServer, stop: mockServer.stop, stopping };
+    }
+
+    it('reports success only after the stop settles', async () => {
+      const { server, stopping } = listenWithDeferredStop();
+      const cb = vi.fn();
+
+      server.close(cb);
+      await nextTurn();
+      expect(cb).not.toHaveBeenCalled();
+
+      stopping.resolve();
+      await nextTurn();
+      expect(cb.mock.calls).toEqual([[]]);
+    });
+
+    it('reports a rejected stop to the callback', async () => {
+      const { server, stopping } = listenWithDeferredStop();
+      const cb = vi.fn();
+      const failure = new Error('stop failed');
+
+      server.close(cb);
+      stopping.reject(failure);
+      await nextTurn();
+
+      expect(cb.mock.calls).toEqual([[failure]]);
+      expect(server.address()).toBeNull();
+    });
+
+    it('wraps a rejection that is not an Error', async () => {
+      const { server, stopping } = listenWithDeferredStop();
+      const cb = vi.fn();
+
+      server.close(cb);
+      stopping.reject('socket busy');
+      await nextTurn();
+
+      expect(cb.mock.calls).toEqual([[expect.objectContaining({ code: 'E_BUN_HTTP', message: 'socket busy' })]]);
+    });
+
+    it('observes a rejected stop when close has no callback', async () => {
+      const { server, mockServer, stopping } = listenWithDeferredStop();
+      // A Vitest spy observes the promises it returns, which would hide the unobserved rejection.
+      mockServer.stop = () => stopping.promise;
+      const unhandled = vi.fn();
+      process.on('unhandledRejection', unhandled);
+      try {
+        server.close();
+        stopping.reject(new Error('stop failed'));
+        await nextTurn();
+        await nextTurn();
+      } finally {
+        process.off('unhandledRejection', unhandled);
+      }
+
+      expect(unhandled).not.toHaveBeenCalled();
+    });
+
+    it('stops once and waits for the pending stop when close is repeated', async () => {
+      const { server, stop, stopping } = listenWithDeferredStop();
+      const first = vi.fn();
+      const second = vi.fn();
+
+      server.close(first);
+      server.close(second);
+      await nextTurn();
+      expect(second).not.toHaveBeenCalled();
+
+      stopping.resolve();
+      await nextTurn();
+      expect([first.mock.calls, second.mock.calls]).toEqual([[[]], [[]]]);
+      expect(stop).toHaveBeenCalledOnce();
+    });
+
+    it('reports success when close is repeated after the server stopped', async () => {
+      const { server, stop, stopping } = listenWithDeferredStop();
+      server.close();
+      stopping.resolve();
+      await nextTurn();
+      const cb = vi.fn();
+
+      server.close(cb);
+      await nextTurn();
+
+      expect(cb.mock.calls).toEqual([[]]);
+      expect(stop).toHaveBeenCalledOnce();
+    });
+
+    it('reports the same failure when close is repeated after a rejected stop', async () => {
+      const { server, stop, stopping } = listenWithDeferredStop();
+      const failure = new Error('stop failed');
+      server.close();
+      stopping.reject(failure);
+      await nextTurn();
+      const cb = vi.fn();
+
+      server.close(cb);
+      await nextTurn();
+
+      expect(cb.mock.calls).toEqual([[failure]]);
+      expect(stop).toHaveBeenCalledOnce();
+    });
+
+    it('reports success when the server was never started', async () => {
+      const cb = vi.fn();
+
+      new BunHttpAdapter().createServer(vi.fn()).close(cb);
+      await nextTurn();
+
+      expect(cb.mock.calls).toEqual([[]]);
+    });
+
+    it('reports a stop that throws and lets close try again', async () => {
+      const { server, stop, stopping } = listenWithDeferredStop();
+      const failure = new Error('stop threw');
+      stop.mockImplementationOnce(() => { throw failure; });
+      const first = vi.fn();
+      const second = vi.fn();
+
+      server.close(first);
+      await nextTurn();
+      expect(first.mock.calls).toEqual([[failure]]);
+
+      server.close(second);
+      stopping.resolve();
+      await nextTurn();
+      expect(second.mock.calls).toEqual([[]]);
+      expect(stop).toHaveBeenCalledTimes(2);
     });
   });
 
