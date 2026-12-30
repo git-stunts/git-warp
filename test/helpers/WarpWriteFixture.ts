@@ -66,8 +66,9 @@ export async function disposeWarpFixtures(): Promise<void> {
   await Promise.all(directories.splice(0).map(async (path) => await rm(path, { recursive: true, force: true })));
 }
 
+/** Runs Git. Its stderr stays out of the test log; a failed call carries it in the thrown error. */
 export function git(path: string, args: readonly string[]): string {
-  return execFileSync('git', [...args], { cwd: path, encoding: 'utf8' }).trim();
+  return execFileSync('git', [...args], { cwd: path, encoding: 'utf8', stdio: 'pipe' }).trim();
 }
 
 export async function repository(): Promise<string> {
