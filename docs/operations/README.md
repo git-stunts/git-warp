@@ -18,7 +18,7 @@ Run the bounded Runtime diagnostic for each affected Lane:
 git warp doctor --repo ./team-repo --lane users
 ```
 
-Doctor reports structural, audit, hook, pack-count, and retained-materialization findings. It does not mutate authoritative history or silently repair git-cas.
+Doctor reports structural, audit, hook, pack-count, shallow-history, and retained-materialization findings. It does not mutate authoritative history or silently repair git-cas.
 
 ## Upgrade v19 to v20
 
@@ -32,7 +32,7 @@ The upgrade changes interpretation, not authoritative Git history. Node membersh
 4. Regenerate derived materializations/checkpoints from immutable patch history. Use the explicit [bounded-basis repair](#prepare-a-bounded-basis) for each affected Lane, then verify bounded reads, a write and its Receipt, restart and backup. An unavailable lifecycle/checkpoint basis is a refusal, not permission to use a whole-graph fallback or relabel old evidence.
 5. Resume shared operation after those checks. Keep recovery/retention anchors until a separate verified retention decision permits their removal.
 
-Current state is `full-v7`; materialization descriptors use schema 9 and lifecycle shards/receipts schema 4. v20.0.0 wrote descriptor schema 7, and unreleased v21 builds wrote schemas 7 and 8, or a descriptor without the owned-reference mark ([#1657](https://github.com/git-stunts/git-warp/issues/1657)): their cache entries miss, and their checkpoints refuse with `E_DERIVED_BASIS_REBUILD_REQUIRED` until the bounded-basis repair replays the patches. Direct `full-v6` decoding is refused. Legacy `full-v5` decoding does not reconstruct lifecycle witnesses. Membership compaction retains all evidence; property GC does not establish constant total metadata memory and remains disabled by default. See [Property reclamation](../topics/property-reclamation.md) and the [shipped upgrade guide](../migrations/v19/README.md#upgrade-v19-to-v20).
+Current state is `full-v7`; materialization descriptors use schema 9 and lifecycle shards/receipts schema 4. v20.0.0 wrote descriptor schema 7, and unreleased v21 builds wrote schemas 7 and 8, or a descriptor without the owned-reference mark ([#1657](https://github.com/git-stunts/git-warp/issues/1657)): their cache entries miss, and their checkpoints refuse with `E_DERIVED_BASIS_REBUILD_REQUIRED` until the bounded-basis repair replays the patches. Direct `full-v6` decoding is refused. Legacy `full-v5` decoding does not reconstruct lifecycle witnesses. Membership compaction retains all evidence; property GC does not establish constant total metadata memory and remains disabled by default. See [Property reclamation](../topics/property-reclamation.md) and the [upgrade guide of v20.0.0](https://github.com/git-stunts/git-warp/blob/v20.0.0/docs/migrations/v19/README.md#upgrade-v19-to-v20).
 
 ## Migrate retained v18 state
 
@@ -59,7 +59,7 @@ To learn the graph names, run the `--dry-run` form below with any name. If the r
 
 <!-- v18-to-v19-cli: example dry-run shell -->
 ```bash
-npm exec --package=@git-stunts/git-warp@19.1.0 -- git-warp-v18-to-v19 \
+npm exec --package=@git-stunts/git-warp@20.0.0 -- git-warp-v18-to-v19 \
   --repo "$REPOSITORY" \
   --graph "$GRAPH_NAME" \
   --dry-run
@@ -69,7 +69,7 @@ Run the migration without `--dry-run`. The framed application shows the selected
 
 <!-- v18-to-v19-cli: example promote shell -->
 ```bash
-npm exec --package=@git-stunts/git-warp@19.1.0 -- git-warp-v18-to-v19 \
+npm exec --package=@git-stunts/git-warp@20.0.0 -- git-warp-v18-to-v19 \
   --repo "$REPOSITORY" \
   --graph "$GRAPH_NAME"
 ```
@@ -81,7 +81,7 @@ After a successful cutover, rerun with `--yes --json`. The idempotent verificati
 
 An omitted `checkpointPolicy` now defaults to `{ every: 64 }` in v19.1.0. Use `checkpointPolicy: null` only when disabling automatic checkpoints is a deliberate operating choice.
 
-Keep the recovery refs reported by the command until those checks and a separate retention decision are complete. Do not move writer refs backward or run garbage collection as part of the migration window. The [complete migration guide](../migrations/v19/README.md) explains the Git object rewrite, capacity formula, compare-and-swap promotion, automatic rollback, and recovery topology.
+Keep the recovery refs reported by the command until those checks and a separate retention decision are complete. Do not move writer refs backward or run garbage collection as part of the migration window. Then migrate the graph to v21, as the [v21 guide](../migrations/v21/README.md#start-from-an-older-version) describes. The [complete v19 guide](../migrations/v19/public-api.md) explains the Git object rewrite, capacity formula, compare-and-swap promotion, automatic rollback, and recovery topology.
 
 ## Prepare a bounded basis
 
@@ -95,6 +95,8 @@ git warp repair \
 ```
 
 This is an explicit local repair. Patch history remains authoritative; materializations and checkpoints are derived acceleration/evidence structures.
+
+A neighborhood read can also refuse with `E_OPTIC_NO_BOUNDED_BASIS` when a node that was absent at the last checkpoint becomes live again and shows an edge that the checkpoint hides. The error message names that node and this command. A checkpoint lists at most 1,024 hidden edges for one node. When a node with more of them comes back, the reads of that node and of its neighbors refuse, and the message also gives the limit ([#1682](https://github.com/git-stunts/git-warp/issues/1682)). Reads of other nodes answer, with one exception: a node that is live, and that itself has more than 1,024 hidden edges with such nodes, refuses when any of them comes back. The repair, or the next checkpoint, ends the state.
 
 ## Repair a damaged frontier anchor
 
@@ -112,7 +114,7 @@ A patch with schema 1 is retired. This release does not replay it, and no upgrad
 
 - **The patch is the tip of a writer.** A runtime host refuses when it opens, unless the graph has a current checkpoint. A read through `Warp` refuses at the read.
 - **The patch is behind a newer tip.** The graph opens, because the open reads only the writer tips. The first operation that replays the patch refuses. This applies to a materialization, a read, a write that must fold the history first, a checkpoint build or rebuild, a sync response, a provenance or wormhole read, and a strand read. The refusal comes before the patch content is read, and the operation gives no partial result.
-- **The graph is upgraded from v18.** `git-warp-v18-to-v19` of this release replays the history, so it refuses a graph with a schema 1 patch, also in a dry run. The refs stay as they were.
+- **The graph is upgraded from v18.** `git-warp-v18-to-v19` replays the history, so it refuses a graph with a schema 1 patch, also in a dry run. The refs stay as they were.
 
 The `context` of a replay refusal names the graph, the writer, the Lamport time and the schema of the patch. A materialization from a current checkpoint that covers the patch still works, because it replays only the patches after the checkpoint. A read or write through `Warp` does not use that checkpoint: it folds its own basis, and it refuses unless that basis already covers the patch. `discoverTicks` still lists the patch, because it reads only commit messages.
 
@@ -426,6 +428,37 @@ Derived materialization repair may remove invalid entries; it cannot recreate mi
 
 Do not move an authoritative writer ref backward without an isolated rehearsal, an additive recovery ref, and an exact replay plan.
 
+### A read fails with `E_SHALLOW_HISTORY`
+
+The repository is a shallow clone (`git fetch --depth` or `git clone --depth`), and the read or write needs a patch below its cut ([#1677](https://github.com/git-stunts/git-warp/issues/1677)). The error names the last commit that the clone has, the parent that it does not have, and the command that fetches the rest. Put your remote in place of `<remote>`:
+
+```bash
+git fetch --unshallow --refmap= <remote> refs/warp/<lane>/writers/<writer>
+```
+
+Keep the empty refmap option of this command. With it, the command moves no local ref. Without it, Git also updates the refs that `remote.<remote>.fetch` maps. If that refspec starts with `+`, for example `+refs/warp/*:refs/warp/*`, Git moves the writer ref back to the one of the remote, and the patches that you did not push are lost.
+
+`git warp doctor` reports the same cut as the `whole-history` finding, with the code `HISTORY_SHALLOW`.
+
+A shallow clone can still do what does not need the older patches:
+
+- read from a checkpoint or a cone basis that came with the clone and is not older than the cut;
+- answer a sync request for patches above the cut;
+- write as a `Warp` writer, when the clone also has the cone basis and the allocation floor of that writer.
+
+It writes no checkpoint, coverage anchor, cone basis, or audit record from a cut history.
+
+v20.0.0 and earlier do not have this check. They read a cut history as a whole one, and `repair` saves a checkpoint from it. That checkpoint stays wrong after the rest is fetched. If you ran v20.0.0 in a shallow clone, fetch the whole history first. Then do one of these:
+
+- Migrate the clone to v21. The [migration](../migrations/v21/README.md) builds the checkpoint again from the whole history, and refuses a clone that is still shallow.
+- To stay on v20.0.0, remove the two derived refs, then repair. The second ref is the materialization cache of every Lane in the repository, so repair each Lane:
+
+  ```bash
+  git update-ref -d refs/warp/<lane>/checkpoints/head
+  git update-ref -d refs/cas/caches/git-warp/materializations
+  git warp repair --repo . --lane <lane> --action materialization
+  ```
+
 ### A cone write refuses with `E_CONE_LAYOUT_UNSUPPORTED`
 
 A clone that ran unreleased v21 code can hold a cone head in a record-trie layout that this build does not read. A write to that lane then throws `E_CONE_LAYOUT_UNSUPPORTED` and stores nothing. Reads through that head also refuse. Layout 11 ([#1678](https://github.com/git-stunts/git-warp/issues/1678)) says that each record holds the clears that a concurrent write overruled. It replaces the unreleased layouts 7, 8, 9 and 10 without a compatibility reader: a layout-10 head can lack such clears, a layout-9 head also has no presence blocks and a layout-8 head also has no edge posting lists, so this build does not read them.
@@ -620,4 +653,4 @@ A new push to a pull request cancels the older CI run of that pull request, and 
 - [CLI](../topics/cli.md)
 - [Git substrate](../topics/git-substrate.md)
 - [Troubleshooting](../topics/troubleshooting.md)
-- [v18-to-v19 migration](../migrations/v19/README.md)
+- [v18-to-v19 migration](../migrations/v19/public-api.md)

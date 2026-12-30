@@ -21,7 +21,7 @@
   "types": "./dist/index.d.ts",
   "bin": {
     "git-warp": "./bin/git-warp",
-    "git-warp-v18-to-v19": "./dist/scripts/v18-to-v19/migrate.js",
+    "git-warp-v18-to-v19": "./dist/scripts/removed-migration-command.js",
     "git-warp-v20-to-v21": "./dist/scripts/v20-to-v21/migrate.js"
   },
   "exports": {
@@ -65,11 +65,7 @@
     "dist/testing.d.ts",
     "dist/src",
     "dist/bin/**/*.js",
-    "dist/scripts/formatFailure.js",
-    "dist/scripts/upgrade-v16-to-v17.js",
-    "dist/scripts/migrations/v17.0.0/**/*.js",
-    "dist/scripts/v18-to-v19/*.js",
-    "dist/scripts/v18-to-v19/adapters/**/*.js",
+    "dist/scripts/removed-migration-command.js",
     "dist/scripts/v20-to-v21/*.js",
     "bin/git-warp",
     "docs/migrations/v19/README.md",
@@ -141,7 +137,7 @@
     "performance:gate": "bash scripts/RunDockerPerformance.sh gate",
     "performance:streaming": "bash scripts/RunDockerPerformance.sh streaming",
     "performance:migrated-read": "bash scripts/RunDockerPerformance.sh migrated-read",
-    "migrate:v18-to-v19": "npm run build --silent && node dist/scripts/v18-to-v19/migrate.js",
+    "migrate:v18-to-v19": "node dist/scripts/removed-migration-command.js",
     "migrate:v20-to-v21": "npm run build --silent && node dist/scripts/v20-to-v21/migrate.js",
     "setup:hooks": "node scripts/setup-hooks.ts",
     "prepare": "node --input-type=module -e \"const result = new (await import('./scripts/TrailerCodecDeclarationInstaller.ts')).default('.').install(); if (result.status === 'refused') throw new Error(result.reason);\" && node scripts/setup-hooks.ts",
@@ -152,7 +148,7 @@
     "issue:triage": "node scripts/issue-triage-report.ts",
     "jsr:publish": "bash scripts/run-jsr-publish.sh",
     "issue:dead-exports": "node scripts/dead-export-report.ts",
-    "upgrade": "node dist/scripts/upgrade-v16-to-v17.js",
+    "upgrade": "node dist/scripts/removed-migration-command.js",
     "install:git-warp": "bash scripts/install-git-warp.sh",
     "uninstall:git-warp": "bash scripts/uninstall-git-warp.sh",
     "test:node22": "docker compose -f docker/docker-compose.test.yml --profile node22 run --build --rm test-node22",
@@ -178,9 +174,6 @@
     "test:selection-memory": "bash scripts/RunSelectionMemoryWitness.sh"
   },
   "dependencies": {
-    "@flyingrobots/bijou": "^7.2.0",
-    "@flyingrobots/bijou-node": "^7.2.0",
-    "@flyingrobots/bijou-tui": "^7.2.0",
     "@git-stunts/alfred": "^0.10.4",
     "@git-stunts/git-cas": "8.0.0-rc.1",
     "@git-stunts/plumbing": "4.0.0-rc.2",
@@ -192,6 +185,9 @@
   },
   "devDependencies": {
     "@eslint/js": "^9.17.0",
+    "@flyingrobots/bijou": "^7.2.0",
+    "@flyingrobots/bijou-node": "^7.2.0",
+    "@flyingrobots/bijou-tui": "^7.2.0",
     "@git-stunts/docker-guard": "^0.1.0",
     "@mermaid-js/mermaid-cli": "^11.16.0",
     "@puppeteer/browsers": "3.2.6",

@@ -7,6 +7,7 @@ import {
   type PatchDiscoveryHost,
 } from '../../../../../src/domain/services/controllers/PatchDiscovery.ts';
 import WarpStream from '../../../../../src/domain/stream/WarpStream.ts';
+import ShallowHistoryError from '../../../../../src/domain/errors/ShallowHistoryError.ts';
 import PatchError from '../../../../../src/domain/errors/PatchError.ts';
 import Patch from '../../../../../src/domain/types/Patch.ts';
 import AssetHandle from '../../../../../src/domain/storage/AssetHandle.ts';
@@ -643,5 +644,42 @@ describe('PatchDiscovery batched chain reads', () => {
     expect(result.perWriter.get(TEST_WRITER)?.ticks).toHaveLength(30);
     expect(persistence.logNodesStreamCalls).toBe(1);
     expect(persistence.getNodeInfoCalls).toBe(0);
+  });
+});
+
+describe('a bulk read that meets the cut of a shallow clone (#1677)', () => {
+  const REFUSAL = new ShallowHistoryError({ commit: shaFor(2), parent: shaFor(3), ref: null });
+
+  /** Gives the three commits above the cut, then refuses, as the Git adapter does. */
+  class CutPersistence extends FakePersistence {
+    override async logNodesStream(): Promise<WarpStream<CommitLogChunk>> {
+      return await Promise.resolve(WarpStream.from<CommitLogChunk>((async function* () {
+        yield* toLogStream(linearChain(4).slice(0, 3));
+        throw REFUSAL;
+      })()));
+    }
+
+    override async getNodeInfo(): Promise<NodeInfo> {
+      this.getNodeInfoCalls += 1;
+      return await Promise.reject(REFUSAL);
+    }
+  }
+
+  it('refuses a walk that needs the absent parent, after one read of it', async () => {
+    const persistence = new CutPersistence({ commits: [] });
+    const logger = new RecordingLogger();
+    await expect(new PatchDiscovery(hostWith(persistence, new FakeJournal(), logger)).loadPatchChainFromSha(shaFor(0))).rejects.toBe(REFUSAL);
+    expect(persistence.getNodeInfoCalls).toBe(1);
+  });
+
+  it('answers a walk that stops above the cut or at it, with no read for each commit', async () => {
+    for (const [stopAt, count] of [[shaFor(2), 2], [shaFor(3), 3]] as const) {
+      const persistence = new CutPersistence({ commits: [] });
+      const logger = new RecordingLogger();
+      const entries = await new PatchDiscovery(hostWith(persistence, new FakeJournal(), logger)).loadPatchChainFromSha(shaFor(0), stopAt);
+      expect(entries).toHaveLength(count);
+      expect(persistence.getNodeInfoCalls).toBe(0);
+      expect(logger.warnings).toEqual([]);
+    }
   });
 });

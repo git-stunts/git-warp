@@ -6,7 +6,8 @@
  *   { schemaVersion: 4, entries: [[nodeId, [out, in] | null]...] }
  *
  * where `out` and `in` are ascending lists of [neighborId, label], and null
- * marks a node with more edges than the record may list.
+ * marks a node with more edges than the record may list. The edges of such a
+ * node are also in the records of their other endpoints (#1682).
  *
  * @module domain/services/index/HiddenEdgeShardReader
  */

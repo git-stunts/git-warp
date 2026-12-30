@@ -594,6 +594,7 @@ describe('CheckpointController', () => {
       await expect(ctrl._validateMigrationBoundary()).rejects.toMatchObject({
         code: 'E_CHECKPOINT_UNSUPPORTED_SCHEMA',
         context: { checkpointSha: 'cp-sha', schema: 4 },
+        message: expect.stringContaining('@git-stunts/git-warp@20.0.0 -- git-warp-v18-to-v19'),
       });
       await expect(ctrl._validateMigrationBoundary()).rejects.toBeInstanceOf(PersistenceError);
     });

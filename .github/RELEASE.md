@@ -186,6 +186,8 @@ Required metadata comes from `.continuum/release.yml`. For the current profile, 
 - `jsr.json` version;
 - private workspace package versions in `packages/*/package.json`.
 
+Raise the version before you publish or hand out a package of `main`. Step 1 of the [v21 migration guide](../docs/migrations/v21/README.md#start-from-an-older-version) runs `git-warp-v18-to-v19` of `@git-stunts/git-warp@20.0.0`. In a project that has a package with the version 20.0.0 installed, npm starts that package and not the published one, and this command only prints the message that v21 removed the tool.
+
 Required release signposts:
 
 - `CHANGELOG.md` gets a dated `## [X.Y.Z] - YYYY-MM-DD` section from the generator (see [Changelog](#changelog)).

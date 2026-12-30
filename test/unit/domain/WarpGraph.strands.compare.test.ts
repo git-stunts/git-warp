@@ -3,7 +3,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { openMemoryWarpCore } from '../../helpers/MemoryRuntimeHost.ts';
-import type WarpCore from '../../../src/domain/WarpCore.ts';
+import type WarpCore from '../../../scripts/v18-to-v19/engine/WarpCore.ts';
 import {
   exportCoordinateComparisonFact,
   exportCoordinateTransferPlanFact,

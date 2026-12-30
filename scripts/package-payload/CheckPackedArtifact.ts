@@ -26,10 +26,6 @@ const DOCTOR_REPORT = z.object({
     z.object({ id: z.string(), code: z.string(), status: z.enum(['ok', 'warn', 'fail']) })
   ),
 });
-const UPGRADE_REPORT = z.object({
-  dryRun: z.literal(true),
-  graphs: z.array(z.object({ graphName: z.string(), checkpoint: z.object({ status: z.string() }) })),
-});
 
 const COMMANDS = Object.freeze({ documents, imports, comments, hook, results, removal, derived, lifecycle });
 
@@ -132,7 +128,7 @@ function requireStampedExecutableHook(packageDir: string, hookPath: string): voi
   }
 }
 
-/** Validates the JSON the smoke captured from the packaged Warp, CLI and migrations. */
+/** Validates the JSON the smoke captured from the packaged Warp and CLI. */
 function results(args: readonly string[]): Promise<void> {
   const workDir = argument(args, 0);
   boundary.read(join(workDir, 'write.json'), WRITE_RESULT);
@@ -142,11 +138,6 @@ function results(args: readonly string[]): Promise<void> {
   }
   requireHookFinding(join(workDir, 'doctor-before.json'), 'HOOKS_MISSING');
   requireHookFinding(join(workDir, 'doctor-after.json'), 'HOOKS_OK');
-  const upgrade = boundary.read(join(workDir, 'upgrade.json'), UPGRADE_REPORT);
-  const lane = upgrade.graphs.find((graph) => graph.graphName === 'events');
-  if (lane?.checkpoint.status !== 'already-current') {
-    throw new PackagePayloadError('legacy upgrade dry run did not classify the Lane as current');
-  }
   return Promise.resolve();
 }
 

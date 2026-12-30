@@ -45,7 +45,7 @@ import NodeRemove from '../../../src/domain/types/ops/NodeRemove.ts';
 import { buildConeDerivationRef, buildConeHeadRef, buildConeRetainedRef } from '../../../src/domain/utils/ConeRefLayout.ts';
 import { LOCAL_REF_PREFIX } from '../../../src/domain/utils/LocalRefLayout.ts';
 import { buildCheckpointRef, buildWriterRef } from '../../../src/domain/utils/RefLayout.ts';
-import WarpCore from '../../../src/domain/WarpCore.ts';
+import WarpCore from '../../../scripts/v18-to-v19/engine/WarpCore.ts';
 import { CborCheckpointStoreAdapter } from '../../../src/infrastructure/adapters/CborCheckpointStoreAdapter.ts';
 import GitBasisRefPublication from '../../../src/infrastructure/adapters/GitBasisRefPublication.ts';
 import GitCasRepositoryAdapter from '../../../src/infrastructure/adapters/GitCasRepositoryAdapter.ts';

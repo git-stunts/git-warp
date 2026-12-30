@@ -36,7 +36,7 @@ export async function loadModules() {
   const runtimeDefaultsModule = await import(join(root, "src/application/RuntimeHostBrowserDefaults.ts"));
   const gitGraphAdapterModule = (await import(join(root, "src/infrastructure/adapters/GitTimelineHistoryAdapter.ts"))).default;
   const gitCasRepositoryAdapterModule = (await import(join(root, "src/infrastructure/adapters/GitCasRepositoryAdapter.ts"))).default;
-  const warpCoreModule = (await import(join(root, "src/domain/WarpCore.ts"))).default;
+  const warpCoreModule = (await import(join(root, "scripts/v18-to-v19/engine/WarpCore.ts"))).default;
   const webCryptoAdapterModule = (await import(join(root, "src/infrastructure/adapters/WebCryptoAdapter.ts"))).default;
   runtimeDefaultsModule.installDefaultRuntimeHostBrowserPorts();
   Plumbing = plumbingModule;

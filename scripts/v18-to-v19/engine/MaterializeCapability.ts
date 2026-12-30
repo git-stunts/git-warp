@@ -8,8 +8,8 @@
  * openWarpWorldline(), ProjectionHandle, Observer, and bounded optic handles.
  */
 
-import type SnapshotWarpState from '../services/snapshot/SnapshotWarpState.ts';
-import type { TickReceipt } from '../types/TickReceipt.ts';
+import type SnapshotWarpState from '../../../src/domain/services/snapshot/SnapshotWarpState.ts';
+import type { TickReceipt } from '../../../src/domain/types/TickReceipt.ts';
 
 /** Options for materialize() and materializeCoordinate(). */
 export type MaterializeOptions = {

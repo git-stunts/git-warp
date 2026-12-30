@@ -10,7 +10,8 @@
 
 import { buildWriterRef, buildWritersPrefix, parseWriterIdFromRef } from '../../utils/RefLayout.ts';
 import PatchError from '../../errors/PatchError.ts';
-import GitLogParser from '../GitLogParser.ts';
+import ShallowHistoryError from '../../errors/ShallowHistoryError.ts';
+import GitLogParser, { COMMIT_LOG_FORMAT } from '../GitLogParser.ts';
 import readWriterTip from '../readWriterTip.ts';
 import type Patch from '../../types/Patch.ts';
 import type { CorePersistence } from '../../types/WarpPersistence.ts';
@@ -20,7 +21,7 @@ import type CommitMessageCodecPort from '../../../ports/CommitMessageCodecPort.t
 import type { PatchCommitMessage } from '../../../ports/CommitMessageCodecPort.ts';
 
 /** Log format matching GitLogParser's record contract: sha, author, date, parents, message. */
-export const CHAIN_LOG_FORMAT = '%H%n%an <%ae>%n%aI%n%P%n%B';
+export const CHAIN_LOG_FORMAT = COMMIT_LOG_FORMAT;
 
 /** Upper bound on concurrent patch payload reads during chain loading. */
 const PATCH_READ_CONCURRENCY = 8;
@@ -326,6 +327,7 @@ export class PatchDiscovery {
     stopAtSha: string | null,
     persistence: CorePersistence,
   ): Promise<Map<string, ChainNode> | null> {
+    const index = new Map<string, ChainNode>();
     try {
       const stream = await persistence.logNodesStream({
         ref: tipSha,
@@ -333,7 +335,6 @@ export class PatchDiscovery {
         firstParent: true,
         ...(stopAtSha === null ? {} : { stopAt: stopAtSha }),
       });
-      const index = new Map<string, ChainNode>();
       for await (const node of new GitLogParser().parse(stream)) {
         if (node.sha === stopAtSha) {
           break;
@@ -342,6 +343,10 @@ export class PatchDiscovery {
       }
       return index;
     } catch (error) {
+      if (error instanceof ShallowHistoryError) {
+        // The walk may stop before the cut. If it does not, its read of the absent parent raises this error.
+        return index;
+      }
       // Falling back is correct for a persistence with no usable bulk surface,
       // but it silently restores the per-commit cost this class exists to
       // avoid — so it must be observable rather than invisible.

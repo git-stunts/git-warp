@@ -9,6 +9,7 @@ import {
 import { computeAppliedVV } from '../../domain/services/state/CheckpointSerializer.ts';
 import { CURRENT_CHECKPOINT_SCHEMA } from '../../domain/services/state/checkpointHelpers.ts';
 import PersistenceError from '../../domain/errors/PersistenceError.ts';
+import type ShallowHistoryError from '../../domain/errors/ShallowHistoryError.ts';
 import SavedOwnedReferenceMark from '../../domain/services/SavedOwnedReferenceMark.ts';
 import type BundleHandle from '../../domain/storage/BundleHandle.ts';
 import { buildCheckpointRef, buildCoverageRef } from '../../domain/utils/RefLayout.ts';
@@ -48,6 +49,8 @@ import GitPublicationParents from './GitPublicationParents.ts';
 import type GitBasisRefPublication from './GitBasisRefPublication.ts';
 
 interface CheckpointHistory {
+  /** The refusal for a writer history that a shallow clone cut, or null when each one is whole (#1677). */
+  writerHistoryCut(graphName: string): Promise<ShallowHistoryError | null>;
   commitNode(options: { message: string; parents: string[] }): Promise<string>;
   showNode(sha: string): Promise<string>;
   readRef(ref: string): Promise<string | null>;
@@ -257,6 +260,10 @@ export class CborCheckpointStoreAdapter extends CheckpointStorePort {
     graphName: string;
     parents: string[];
   }): Promise<string> {
+    const shallow = await this.#history.writerHistoryCut(options.graphName);
+    if (shallow !== null) {
+      throw shallow;
+    }
     const ref = buildCoverageRef(options.graphName);
     const expectedHead = await this.#history.readRef(ref);
     const message = this.#messageCodec.encodeAnchor({

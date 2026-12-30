@@ -3,6 +3,7 @@ import { openMemoryRuntimeHostProduct as openRuntimeHostProduct } from '../../he
 import { encode } from '../../../src/infrastructure/codecs/CborCodec.ts';
 import { encodePatchMessage } from '../../../src/infrastructure/adapters/TrailerCommitMessageCodecAdapter.ts';
 import { createEmptyState } from '../../../src/domain/services/JoinReducer.ts';
+import { maxObservedLamportInState } from '../../../src/domain/services/controllers/MaterializeHelpers.ts';
 import ORSet from '../../../src/domain/crdt/ORSet.ts';
 import { Dot } from '../../../src/domain/crdt/Dot.ts';
 import { EventId } from '../../../src/domain/utils/EventId.ts';
@@ -1029,7 +1030,7 @@ describe('WarpCore coverage gaps', () => {
       expect(result).toBe(false);
     });
 
-    it('temporal checkpoint loader returns null when no checkpoint exists', async () => {
+    it('temporal query loads no checkpoint, also with since > 0', async () => {
       persistence.listRefs.mockResolvedValue([]);
 
       const graph = await openRuntimeHostProduct({
@@ -1039,41 +1040,12 @@ describe('WarpCore coverage gaps', () => {
         crypto,
         autoMaterialize: false,
       });
-
-      const loadLatestCheckpointSpy = vi
-        .spyOn((graph), '_loadLatestCheckpoint')
-        .mockResolvedValue(null);
+      const loadLatestCheckpointSpy = vi.spyOn((graph), '_loadLatestCheckpoint');
 
       const result = await graph.temporal.always('user:ghost', () => true, { since: 1 });
 
       expect(result).toBe(false);
-      expect(loadLatestCheckpointSpy).toHaveBeenCalledOnce();
-    });
-
-    it('temporal checkpoint loader computes maxLamport when a checkpoint exists', async () => {
-      persistence.listRefs.mockResolvedValue([]);
-
-      const graph = await openRuntimeHostProduct({
-        persistence,
-        graphName: 'test-graph',
-        writerId: 'writer-1',
-        crypto,
-        autoMaterialize: false,
-      });
-
-      const checkpointState = createEmptyState();
-      const loadLatestCheckpointSpy = vi
-        .spyOn((graph), '_loadLatestCheckpoint')
-        .mockResolvedValue({ state: checkpointState } as any);
-      const maxLamportSpy = vi
-        .spyOn((graph), '_maxLamportFromState')
-        .mockReturnValue(1);
-
-      const result = await graph.temporal.always('user:ghost', () => true, { since: 1 });
-
-      expect(result).toBe(false);
-      expect(loadLatestCheckpointSpy).toHaveBeenCalledOnce();
-      expect(maxLamportSpy).toHaveBeenCalledWith(checkpointState);
+      expect(loadLatestCheckpointSpy).not.toHaveBeenCalled();
     });
   });
 
@@ -1147,53 +1119,32 @@ describe('WarpCore coverage gaps', () => {
   });
 
   // --------------------------------------------------------------------------
-  // 13. _maxLamportFromState
+  // 13. maxObservedLamportInState
   // --------------------------------------------------------------------------
-  describe('_maxLamportFromState', () => {
-    it('returns 0 for empty frontier', async () => {
-      const graph = await openRuntimeHostProduct({
-        persistence,
-        graphName: 'test-graph',
-        writerId: 'writer-1',
-        crypto,
-      });
-
+  describe('maxObservedLamportInState', () => {
+    it('returns 0 for empty frontier', () => {
       const state = createEmptyState();
-      const result = (graph)._maxLamportFromState(state);
+      const result = maxObservedLamportInState(state);
 
       expect(result).toBe(0);
     });
 
-    it('returns the maximum Lamport value from the frontier', async () => {
-      const graph = await openRuntimeHostProduct({
-        persistence,
-        graphName: 'test-graph',
-        writerId: 'writer-1',
-        crypto,
-      });
-
+    it('returns the maximum Lamport value from the frontier', () => {
       const state = createEmptyState();
       state.observedFrontier.set('w1', 3);
       state.observedFrontier.set('w2', 10);
       state.observedFrontier.set('w3', 7);
 
-      const result = (graph)._maxLamportFromState(state);
+      const result = maxObservedLamportInState(state);
 
       expect(result).toBe(10);
     });
 
-    it('handles single writer frontier', async () => {
-      const graph = await openRuntimeHostProduct({
-        persistence,
-        graphName: 'test-graph',
-        writerId: 'writer-1',
-        crypto,
-      });
-
+    it('handles single writer frontier', () => {
       const state = createEmptyState();
       state.observedFrontier.set('w1', 42);
 
-      const result = (graph)._maxLamportFromState(state);
+      const result = maxObservedLamportInState(state);
 
       expect(result).toBe(42);
     });

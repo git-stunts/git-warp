@@ -58,12 +58,10 @@ describe('package payload contract documentation', () => {
     );
   });
 
-  it('names the complete v18-to-v19 adapter publication path', () => {
-    expect(PACKAGE_PAYLOAD_CONTRACT).toContain(
-      '`dist/scripts/v18-to-v19/*.js`, `dist/scripts/v18-to-v19/adapters/**/*.js`'
-    );
-    expect(PACKAGE_PAYLOAD_CONTRACT).not.toContain('`adapters/**`');
-    expect(PACKAGE_PAYLOAD_CONTRACT).not.toContain('{js,d.ts}`, `dist/scripts');
+  it('names each published script path, and none of the older migration tools', () => {
+    const rows = PACKAGE_PAYLOAD_CONTRACT.split('\n').filter((line) => line.startsWith('| `dist/scripts/'));
+    expect(rows.map((row) => row.split('`')[1]).sort())
+      .toEqual(PACKAGE_FILES.filter((entry) => entry.startsWith('dist/scripts/')).sort());
   });
 
   it('publishes executable implementation as JavaScript only', () => {

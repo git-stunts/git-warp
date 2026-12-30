@@ -278,6 +278,11 @@ export default class InMemoryGraphAdapter extends GraphPersistencePort {
     return commit.treeOid;
   }
 
+  /** No clone, so no cut (#1677). */
+  async writerHistoryCut(): Promise<null> {
+    return await Promise.resolve(null);
+  }
+
   async nodeExists(sha: string): Promise<boolean> {
     validateOid(sha);
     return this._commits.has(sha);

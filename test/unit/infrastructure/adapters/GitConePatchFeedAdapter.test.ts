@@ -6,6 +6,7 @@ import InvalidWriterRefNamespaceError, {
 import PersistenceError from '../../../../src/domain/errors/PersistenceError.ts';
 import { E_RECOVERY_BUDGET_EXHAUSTED } from '../../../../src/domain/errors/RecoveryBudgetError.ts';
 import SchemaUnsupportedError from '../../../../src/domain/errors/SchemaUnsupportedError.ts';
+import ShallowHistoryError from '../../../../src/domain/errors/ShallowHistoryError.ts';
 import SyncError from '../../../../src/domain/errors/SyncError.ts';
 import ConeWriterDivergedObstruction from '../../../../src/domain/services/cone/ConeWriterDivergedObstruction.ts';
 import ConeWriterPatches from '../../../../src/domain/services/cone/ConeWriterPatches.ts';
@@ -15,6 +16,7 @@ import PatchEntry from '../../../../src/domain/artifacts/PatchEntry.ts';
 import { EventId } from '../../../../src/domain/utils/EventId.ts';
 import NodeAdd from '../../../../src/domain/types/ops/NodeAdd.ts';
 import Patch from '../../../../src/domain/types/Patch.ts';
+import WarpStream from '../../../../src/domain/stream/WarpStream.ts';
 import { CborPatchJournalAdapter } from '../../../../src/infrastructure/adapters/CborPatchJournalAdapter.ts';
 import GitConePatchFeedAdapter from '../../../../src/infrastructure/adapters/GitConePatchFeedAdapter.ts';
 import { DEFAULT_COMMIT_MESSAGE_CODEC } from '../../../../src/infrastructure/adapters/TrailerCommitMessageCodecAdapter.ts';
@@ -328,6 +330,27 @@ describe('GitConePatchFeedAdapter direct recovery', () => {
     const node = await history.getNodeInfo(first);
     vi.spyOn(history, 'getNodeInfo').mockResolvedValueOnce({ ...node, message: node.message.replace('eg-schema: 2', 'eg-schema: 1') });
     await expect(feed.patchAt(LANE, new EventId(1, 'w1', first, 0))).rejects.toBeInstanceOf(SchemaUnsupportedError);
+  });
+
+  it('refuses a folded commit that the cut of a shallow clone can hide, and does not call it a divergence (#1677)', async () => {
+    const { history, feed, append } = fixture();
+    const first = await append('w1', 1, null);
+    const second = await append('w1', 2, first);
+    const cut = new ShallowHistoryError({ commit: second, parent: first, ref: ref('w1') });
+    const range = { fromSha: first, toSha: second };
+    // Git: a range from a commit that the clone does not have fails, or gives an empty log. The whole chain meets the cut.
+    vi.spyOn(history, 'logNodesStream').mockImplementation(async (options) => {
+      if (options.stopAt === undefined) { throw cut; }
+      return await Promise.resolve(WarpStream.from<string>([]));
+    });
+    const held = vi.spyOn(history, 'getNodeInfo').mockRejectedValue(new PersistenceError('missing', PersistenceError.E_MISSING_OBJECT));
+    await expect(feed.verifyAncestry(LANE, 'w1', range)).rejects.toBe(cut);
+    await expect(feed.patchesAfter(LANE, 'w1', range)).rejects.toBe(cut);
+    held.mockRejectedValue(new Error('disk'));
+    await expect(feed.verifyAncestry(LANE, 'w1', range)).rejects.toThrow('disk');
+    // The clone has the folded commit, so nothing is hidden.
+    held.mockRestore();
+    expect(await feed.verifyAncestry(LANE, 'w1', range)).toBeInstanceOf(ConeWriterDivergedObstruction);
   });
 
   it('verifies first-parent writer-chain ancestry without decoding patch payloads and fails closed on divergence or unreadable history', async () => {

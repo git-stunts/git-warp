@@ -469,7 +469,6 @@ export default tseslint.config(
       "src/domain/services/state/WarpStateSnapshotIndex.ts",
       "src/domain/orset/trie/TrieCompactor.ts",
       "src/domain/warp/RuntimeHostBoot.ts",
-      "src/domain/warp/WarpCoreRuntimeProduct.ts",
       "src/domain/warp/WarpGraphRuntimeProduct.ts",
       "src/application/provenance/BtrOperations.ts",
       "src/infrastructure/adapters/BtrCodecAdapter.ts",

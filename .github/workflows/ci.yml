@@ -288,11 +288,11 @@ jobs:
             bash --version
             shellcheck --version
             shfmt --version
-            for script in scripts/smoke-packed-upgrade.sh scripts/SmokeTestDockerEntry.sh; do
+            for script in scripts/smoke-packed-older-versions.sh scripts/SmokeTestDockerEntry.sh; do
               bash -n "$script"
             done
-            shellcheck --rcfile=scripts/upgrade-smoke.shellcheckrc --shell=bash --severity=style --check-sourced scripts/smoke-packed-upgrade.sh
-            shfmt -d scripts/smoke-packed-upgrade.sh scripts/SmokeTestDockerEntry.sh
+            shellcheck --rcfile=scripts/upgrade-smoke.shellcheckrc --shell=bash --severity=style --check-sourced scripts/smoke-packed-older-versions.sh
+            shfmt -d scripts/smoke-packed-older-versions.sh scripts/SmokeTestDockerEntry.sh
             bash scripts/smoke-packed-artifact.sh --prepared-artifacts
           '
 

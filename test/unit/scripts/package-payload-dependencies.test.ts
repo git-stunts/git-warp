@@ -12,7 +12,7 @@ it('requires direct production dependencies to be used by supported source roots
   const importedPackages = new Set(
     ts.createProgram([
       'index.ts', 'advanced.ts', 'diagnostics.ts', 'charts.ts', 'testing.ts',
-      'bin/git-warp.ts', 'scripts/upgrade-v16-to-v17.ts', 'scripts/v18-to-v19/migrate.ts',
+      'bin/git-warp.ts', 'scripts/v20-to-v21/migrate.ts',
     ], { module: ts.ModuleKind.NodeNext, moduleResolution: ts.ModuleResolutionKind.NodeNext })
       .getSourceFiles().filter((file) => !file.isDeclarationFile).flatMap((file) =>
       ts.preProcessFile(file.text, true, true).importedFiles

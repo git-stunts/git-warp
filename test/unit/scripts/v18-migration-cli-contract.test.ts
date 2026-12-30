@@ -71,12 +71,12 @@ describe('v18 migration CLI contract', () => {
     const promote = V18_MIGRATION_CLI_EXAMPLES.get('promote');
 
     expect(promote?.render('literal')).toBe([
-      'npm exec --package=@git-stunts/git-warp@19.1.0 -- git-warp-v18-to-v19 \\',
+      'npm exec --package=@git-stunts/git-warp@20.0.0 -- git-warp-v18-to-v19 \\',
       '  --repo /path/to/repository \\',
       '  --graph <graph-name>',
     ].join('\n'));
     expect(promote?.render('shell')).toBe([
-      'npm exec --package=@git-stunts/git-warp@19.1.0 -- git-warp-v18-to-v19 \\',
+      'npm exec --package=@git-stunts/git-warp@20.0.0 -- git-warp-v18-to-v19 \\',
       '  --repo "$REPOSITORY" \\',
       '  --graph "$GRAPH_NAME"',
     ].join('\n'));

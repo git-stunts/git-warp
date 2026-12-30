@@ -12,7 +12,7 @@ function write(root: string, path: string, contents: string): void {
   writeFileSync(join(root, path), contents);
 }
 
-/** Models runtime/type exports, both bins, the launcher, and an explicit legacy command. */
+/** Models runtime/type exports, both bins, and the launcher. */
 function fixture(): string {
   const root = mkdtempSync(join(tmpdir(), 'runtime-pruning-'));
   roots.push(root);
@@ -20,7 +20,7 @@ function fixture(): string {
     ".":{"import":"./dist/index.js","default":"./dist/index.js","types":"./dist/index.d.ts"},
     "./package.json":"./package.json"
   },"bin":{"git-warp":"./bin/git-warp","migration":"./dist/migration.js"}}`);
-  for (const path of ['index.js', 'migration.js', 'bin/git-warp.js', 'scripts/upgrade-v16-to-v17.js']) {
+  for (const path of ['index.js', 'migration.js', 'bin/git-warp.js']) {
     write(root, `dist/${path}`, 'export {};\n');
   }
   write(root, 'dist/private.js', 'export const unused = 1;\n');
@@ -43,7 +43,7 @@ export const platform = () => process.platform === 'win32' ? import('./windows.j
   for (const name of ['asset', 'lazy', 'windows', 'unix']) write(root, `dist/${name}.js`, 'export {};\n');
   await prunePrivateJavaScript(root);
   expect(readFileSync(join(root, 'dist/index.js'), 'utf8')).toBe(source);
-  for (const name of ['asset', 'lazy', 'windows', 'unix', 'migration', 'bin/git-warp', 'scripts/upgrade-v16-to-v17']) {
+  for (const name of ['asset', 'lazy', 'windows', 'unix', 'migration', 'bin/git-warp']) {
     expect(readFileSync(join(root, `dist/${name}.js`), 'utf8')).toBe('export {};\n');
   }
   expect(existsSync(join(root, 'dist/private.js'))).toBe(false);
