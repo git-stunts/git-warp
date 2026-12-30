@@ -151,6 +151,9 @@ export default class WarpStream<T> {
    * Elements are routed to the branch whose key matches the classifier
    * result. Unknown keys are dropped.
    *
+   * When the source or the classifier fails, each branch first delivers the
+   * elements already routed to it, in order, and then raises that failure.
+   *
    * Note: demux eagerly consumes the source. All branches must be
    * consumed to avoid deadlock. Use for bounded fan-out where you know
    * the key space upfront.
@@ -370,12 +373,12 @@ function _demuxImpl<T>(source: AsyncIterable<T>, classify: (item: T) => string, 
               pumpStarted = true;
               void pump();
             }
-            if (pumpError !== null) {
-              return Promise.reject(pumpError);
-            }
             const buffer = buffers.get(key) as T[];
             if (buffer.length > 0) {
               return Promise.resolve({ value: buffer.shift() as T, done: false });
+            }
+            if (pumpError !== null) {
+              return Promise.reject(pumpError);
             }
             if (pumpDone) {
               return Promise.resolve({ value: undefined as T, done: true });
