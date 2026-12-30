@@ -64,6 +64,7 @@ const KINDS: readonly Kind[] = [
   kind('no markers', `${TEAM}# warp-hook-version: ${OLD}\n${AFTER}`, [TEAM, AFTER], DAMAGED),
   kind('team text on the line of the end marker', `${part(OLD)} && echo team\n`, [' && echo team'], DAMAGED),
   kind('a damaged end marker before a second part', `${part(OLD).replace(END, '')}\n${TEAM}${part(OLD)}\n`, [TEAM], DAMAGED),
+  kind('a damaged end marker before a part with no version line', `${part(OLD).replace(END, '')}\n${TEAM}${part(OLD).replace('# warp-hook-version:', '#')}\n`, [TEAM], DAMAGED),
   kind('two damaged markers around the team text', `${part(OLD).replace(END, '')}\n${TEAM}${part(OLD).replace(START, '# ---')}\n`, [TEAM], DAMAGED),
 ];
 const STRATEGIES: readonly InstallStrategy[] = ['install', 'upgrade', 'append', 'replace'];
@@ -158,14 +159,14 @@ describe('what the strategies write', () => {
     expect(ExistingHook.upgrade(own(OLD), TEAM)).toBeNull();
   });
 
-  it('an append and an upgrade at the same version leave the team hook and say that nothing changed', async () => {
-    const hooks = new HookDirectory(Buffer.from(TEAM));
+  it.each([TEAM, TEAM.trimEnd()])('an append and an upgrade at the same version leave the team hook %j and say that nothing changed', async (team) => {
+    const hooks = new HookDirectory(Buffer.from(team));
     await hooks.install('append');
     const appended = readFileSync(hooks.hook, 'utf8');
 
     expect((await hooks.install('upgrade')).action).toBe('unchanged');
     expect(readFileSync(hooks.hook, 'utf8')).toBe(appended);
-    expect(appended.startsWith(TEAM)).toBe(true);
+    expect(appended.startsWith(team)).toBe(true);
   });
 
   it('each replace has its own backup, with the bytes of the hook', async () => {

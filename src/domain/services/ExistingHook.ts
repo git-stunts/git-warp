@@ -1,9 +1,9 @@
 import { textDecode } from '../utils/bytes.ts';
 import { classifyExistingHook, type HookKind } from './HookClassification.ts';
 
-/** The two marker lines around the part that git-warp owns. An end marker with other text on its line is damaged. */
-const MARKERS = /^# --- (?:@git-stunts\/git-warp post-merge hook.*$|end @git-stunts\/git-warp ---(?=[ \t]*$))/gmu;
-/** From a start marker to the next end marker. */
+/** The two marker lines around the part that git-warp owns. */
+const MARKERS = /^# --- (?:@git-stunts\/git-warp post-merge hook|end @git-stunts\/git-warp ---)/gmu;
+/** From a start marker to the next end marker, which has no other text on its line. */
 const PARTS = /^# --- @git-stunts\/git-warp post-merge hook.*$[\s\S]*?^# --- end @git-stunts\/git-warp ---(?=[ \t]*$)/gmu;
 const VERSION_LINES = /^[ \t]*# warp-hook-version:/gmu;
 
@@ -27,7 +27,7 @@ export default class ExistingHook {
 
   /** The text with `body` after it. Every byte of the hook stays. */
   static append(text: string, body: string): string {
-    return `${text}${text === '' || text.endsWith('\n') ? '' : '\n'}\n${body}`;
+    return `${text}\n${body}`;
   }
 
   /**
