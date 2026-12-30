@@ -103,4 +103,15 @@ describe('a repository that v20.0.0 checkpointed and then extended (#1648)', () 
     }, LANE);
     expect(await reads(at, ['keep', 'gone', 'new'])).toMatchObject({ keep: live('kept'), gone: { alive: true }, new: { alive: true } });
   });
+
+  it('hides an edge of a removed node that v20 still listed (#1663)', { timeout: 180_000 }, async () => {
+    const at = await v20Repository();
+    expect(v20(['edge', at, 'alice', 'keep', 'late'])).toEqual({ outcome: 'derived' });
+    expect(v20(['repair', at])).toEqual({ repaired: true });
+    expect(v20(['remove', at, 'alice', 'late'])).toEqual({ outcome: 'derived' });
+    // This is the wrong answer of v20: its own repair, which reads every patch, hides the edge.
+    expect(v20(['neighbors', at, 'keep'])).toEqual({ status: 'completed', reason: null, values: ['late'] });
+    expect(v20(['repair', at])).toEqual({ repaired: true });
+    expect(v20(['neighbors', at, 'keep'])).toEqual({ status: 'completed', reason: null, values: [] });
+  });
 });

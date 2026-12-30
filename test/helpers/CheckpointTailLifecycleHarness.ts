@@ -30,6 +30,10 @@ import CheckpointTailOpticSource, {
 import CheckpointTailFactReducer from '../../src/domain/services/optic/CheckpointTailFactReducer.ts';
 import CheckpointTailWitnessLocator from '../../src/domain/services/optic/CheckpointTailWitnessLocator.ts';
 import Optic from '../../src/domain/services/optic/Optic.ts';
+import type { Direction } from '../../src/ports/NeighborProviderPort.ts';
+import type NeighborhoodOpticReadResult from '../../src/domain/services/optic/NeighborhoodOpticReadResult.ts';
+import type { NeighborhoodOpticEdge } from '../../src/domain/services/optic/NeighborhoodOpticReadResult.ts';
+import OpticSupportRule from '../../src/domain/services/optic/OpticSupportRule.ts';
 import type NodeOpticReadResult from '../../src/domain/services/optic/NodeOpticReadResult.ts';
 import OpticAperturePosture from '../../src/domain/services/optic/OpticAperturePosture.ts';
 import OpticBasisPosture from '../../src/domain/services/optic/OpticBasisPosture.ts';
@@ -180,6 +184,83 @@ export async function tailNodeRead(
     evidencePosture: ContinuumEvidencePosture.translatedGitWarpEvidence(),
     nodeId: options.node ?? HARNESS_NODE,
   }));
+}
+
+export type HarnessEdges =
+  | Readonly<{ kind: 'edges'; edges: readonly string[] }>
+  | Readonly<{ kind: 'refused'; reason: string }>;
+
+export type HarnessWalk =
+  | Readonly<{ kind: 'nodes'; nodes: readonly string[] }>
+  | Readonly<{ kind: 'refused'; reason: string }>;
+
+/** `direction from to label` of one edge, as `edgesOf` writes the full state. */
+function edgeText(subject: string, edge: NeighborhoodOpticEdge): string {
+  return [edge.direction, subject, edge.neighborId, edge.label].join(' ');
+}
+
+/** The edges of a node in the full state. */
+export function edgesOf(state: WarpState, node: string, direction: Direction): readonly string[] {
+  return projectState(state).edges.flatMap(({ from, to, label }) => [
+    ...(direction !== 'in' && from === node ? [['out', from, to, label].join(' ')] : []),
+    ...(direction !== 'out' && to === node ? [['in', to, from, label].join(' ')] : []),
+  ]).sort();
+}
+
+/** Reads every page of a neighborhood, or gives the cause of the refusal. */
+export async function tailNeighborhood(
+  scenario: HarnessScenario,
+  direction: Direction,
+  options: HarnessReadOptions & Readonly<{ limit?: number }> = {},
+): Promise<HarnessEdges> {
+  const subject = options.node ?? HARNESS_NODE;
+  const locator = await locatorOver(scenario, options);
+  const optic = Optic.neighborhood({ ...POSTURE, nodeId: subject });
+  const edges: string[] = [];
+  let cursor: string | null = null;
+  try {
+    do {
+      const page: NeighborhoodOpticReadResult = await locator.readNeighborhood(optic, {
+        direction, limit: options.limit ?? 50, ...(cursor === null ? {} : { cursor }),
+      });
+      edges.push(...page.edges.map((edge) => edgeText(subject, edge)));
+      cursor = page.cursor;
+    } while (cursor !== null);
+    return { kind: 'edges', edges: edges.sort() };
+  } catch (error) {
+    if (!(error instanceof QueryError)) { throw error; }
+    return { kind: 'refused', reason: refusalReason(error) };
+  }
+}
+
+/** The nodes that a breadth-first walk visits from a node, or the cause of the refusal. */
+export async function tailWalk(scenario: HarnessScenario, options: HarnessReadOptions = {}): Promise<HarnessWalk> {
+  const locator = await locatorOver(scenario, options);
+  const optic = Optic.traversal({
+    ...POSTURE, startNodeId: options.node ?? HARNESS_NODE, supportRule: OpticSupportRule.traversalWindow(),
+  });
+  try {
+    const walk = await locator.readTraversal(optic, { direction: 'out', maxDepth: 5, maxNodes: 50, maxEdges: 50 });
+    return { kind: 'nodes', nodes: walk.visitedNodeIds };
+  } catch (error) {
+    if (!(error instanceof QueryError)) { throw error; }
+    return { kind: 'refused', reason: refusalReason(error) };
+  }
+}
+
+const POSTURE = Object.freeze({
+  coordinatePosture: OpticCoordinatePosture.capturedCoordinate(),
+  aperturePosture: OpticAperturePosture.defaultFullRead(),
+  basisPosture: OpticBasisPosture.checkpointTailBasisVerified(),
+  evidencePosture: ContinuumEvidencePosture.translatedGitWarpEvidence(),
+});
+
+async function locatorOver(scenario: HarnessScenario, options: HarnessReadOptions): Promise<CheckpointTailWitnessLocator> {
+  const indexStore = new MockIndexStorage();
+  const checkpoint = options.checkpointState ?? replay(stepsOf(scenario.checkpoint));
+  const written = await writeBasis(checkpoint, indexStore, options.recordsAbsent ?? false);
+  const roots = options.damage === undefined ? written : await damageRoot(written, indexStore, options.damage);
+  return new CheckpointTailWitnessLocator({ source: new HarnessSource({ indexStore, scenario, roots }) });
 }
 
 /** Whether the node is live, or the cause of the refusal. */

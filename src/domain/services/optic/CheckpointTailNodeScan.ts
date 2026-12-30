@@ -82,6 +82,14 @@ export default class CheckpointTailNodeScan {
     return new CheckpointTailNodeScan({ adds, removes, addedDots, removedDots });
   }
 
+  /** Every node dot that the entries remove, whichever node the remove names. */
+  static removedDots(entries: readonly CheckpointTailPatchEntry[]): ReadonlySet<string> {
+    return new Set(entries.flatMap((entry) => entry.patch.ops.flatMap((rawOp) => {
+      const op = normalizeRawOp(rawOp);
+      return isObservedNodeRemove(op) ? op.observedDots : [];
+    })));
+  }
+
   hasAdd(): boolean {
     return this.#adds.length > 0;
   }
