@@ -26,18 +26,16 @@ export default class ExistingHook {
   readonly text: string | null;
   /** The permission bits. */
   readonly mode: number;
+  /** Whether Git runs it. A host without executable bits, as Windows, reports none, and Git runs each hook there. */
+  readonly executable: boolean;
 
-  constructor(bytes: Uint8Array, mode: number) {
+  constructor(bytes: Uint8Array, { mode, hostHasExecutableBits }: { mode: number; hostHasExecutableBits: boolean }) {
     this.bytes = bytes;
     this.kind = classifyExistingHook(textDecode(bytes)).kind;
     this.text = exactText(bytes);
     this.mode = mode & PERMISSIONS;
+    this.executable = !hostHasExecutableBits || (mode & OWNER_EXECUTE) !== 0;
     Object.freeze(this);
-  }
-
-  /** Whether its owner can execute it. Git ignores a hook that it cannot execute. */
-  get executable(): boolean {
-    return (this.mode & OWNER_EXECUTE) !== 0;
   }
 
   /** The mode, executable for its owner and for each class that can read it. */

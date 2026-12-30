@@ -60,6 +60,7 @@ export class HookInstaller {
   private readonly _templateDir: string;
   private readonly _version: string;
   private readonly _path: PathUtils;
+  private readonly _hostHasExecutableBits: boolean;
 
   /**
    * Creates a new HookInstaller.
@@ -70,18 +71,22 @@ export class HookInstaller {
     version,
     templateDir,
     path,
+    hostHasExecutableBits,
   }: {
     fs: FsAdapter;
     hookPathPort: HookPathPort;
     version: string;
     templateDir: string;
     path: PathUtils;
+    /** `false` for a host whose files have no executable bit, as Windows. */
+    hostHasExecutableBits: boolean;
   }) {
     this._fs = fs;
     this._hookPathPort = hookPathPort;
     this._templateDir = templateDir;
     this._version = version;
     this._path = path;
+    this._hostHasExecutableBits = hostHasExecutableBits;
   }
 
   /**
@@ -158,7 +163,8 @@ export class HookInstaller {
   private _existingHook(hookPath: string, strategy: InstallStrategy): ExistingHook | null {
     const bytes = this._readFile(hookPath);
     if (bytes !== null) {
-      return new ExistingHook(bytes, this._fs.statSync(hookPath).mode);
+      const { mode } = this._fs.statSync(hookPath);
+      return new ExistingHook(bytes, { mode, hostHasExecutableBits: this._hostHasExecutableBits });
     }
     if (this._fs.existsSync(hookPath)) {
       throw hookWouldBeLost(hookPath, strategy, 'unreadable');

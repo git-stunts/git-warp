@@ -27,7 +27,7 @@ function makeFs(files: Readonly<Record<string, string>> = {}) {
   };
 }
 
-function makeInstaller(fsFiles = {}, hooksDir = '/repo/.git/hooks') {
+function makeInstaller(fsFiles = {}, hooksDir = '/repo/.git/hooks', hostHasExecutableBits = true) {
   const fs = makeFs(fsFiles);
   const hookPathPort = {
     resolveHooksDir: vi.fn(async (_repoPath: string) => hooksDir),
@@ -38,6 +38,7 @@ function makeInstaller(fsFiles = {}, hooksDir = '/repo/.git/hooks') {
     version: VERSION,
     templateDir: '/tmpl',
     path,
+    hostHasExecutableBits,
   });
   return { installer, fs, hookPathPort };
 }
@@ -260,6 +261,26 @@ describe('HookInstaller.install', () => {
       expect(fs.writeFileSync).not.toHaveBeenCalled();
     },
   );
+
+  const OLD_PART = STAMPED.replaceAll(VERSION, '7.0.0');
+  it.each([
+    ['append', 'a team hook', FOREIGN, 'E_HOOK_NOT_EXECUTABLE', 'appended'],
+    ['upgrade', 'a team hook with an old part', `${FOREIGN}${OLD_PART}`, 'E_HOOK_NOT_EXECUTABLE', 'upgraded'],
+    ['upgrade', 'the current git-warp hook', STAMPED, 'upgraded', 'unchanged'],
+    ['replace', 'the current git-warp hook', STAMPED, 'replaced', 'unchanged'],
+    ['replace', 'a team hook', FOREIGN, 'replaced', 'replaced'],
+  ] as const)('%s on %s with no executable bit, on both kinds of host', async (strategy, _name, content, withBits, withoutBits) => {
+    const hookPath = '/repo/.git/hooks/post-merge';
+    for (const [hostHasExecutableBits, expected] of [[true, withBits], [false, withoutBits]] as const) {
+      const { installer, fs } = makeInstaller({ '/tmpl/post-merge.sh': TEMPLATE, [hookPath]: content }, undefined, hostHasExecutableBits);
+      fs.statSync.mockReturnValue({ mode: 0o100666 });
+
+      const outcome = await installer.install('/repo', { strategy }).then(({ action }) => action, (error) => error.code);
+
+      expect(outcome).toBe(expected);
+      if (!hostHasExecutableBits) { expect(fs.chmodSync).not.toHaveBeenCalledWith(hookPath, expect.anything()); }
+    }
+  });
 
   it('gives a read-only hook its mode back when the write fails', async () => {
     const hookPath = '/repo/.git/hooks/post-merge';

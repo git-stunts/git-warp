@@ -240,6 +240,13 @@ describe('what the strategies write', () => {
     await expect(hooks.install(strategy)).rejects.toThrow(/make it executable \(chmod \+x\).*use the strategy 'replace'/u);
   });
 
+  it.each([['win32', 'appended'], ['linux', 'E_HOOK_NOT_EXECUTABLE'], ['darwin', 'E_HOOK_NOT_EXECUTABLE']] as const)('the installer of the CLI on %s: an append to a hook with no executable bit gives %s', async (platform, expected) => {
+    const hooks = new HookDirectory(Buffer.from(TEAM), 0o644);
+    const installer = createHookInstaller({ resolveHooksDir: async () => await Promise.resolve(hooks.path) }, platform);
+
+    expect(await installer.install('unused', { strategy: 'append' }).then(({ action }) => action, (error) => error.code)).toBe(expected);
+  });
+
   it.each([[0o600, '0700'], [0o640, '0750'], [0o444, '0555']])('a hook of git-warp with the mode %o gets executable bits only where it can be read', async (mode, expected) => {
     const hooks = new HookDirectory(Buffer.from(own(CURRENT)), mode);
 
