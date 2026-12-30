@@ -42,8 +42,18 @@ function isBareStar(node: ts.Node): boolean {
   return isModifier && isBareStar(parent);
 }
 
+/**
+ * True for the name in `(any) => void`. TypeScript reads a parameter named `any` with the implicit
+ * type `any`, and an author who writes this means the type. Both readings are a wildcard.
+ */
+function isUntypedAnyParameter(node: ts.Node): boolean {
+  const { parent } = node;
+  return ts.isIdentifier(node) && node.text === 'any' &&
+    ts.isParameter(parent) && parent.name === node && parent.type === undefined;
+}
+
 function ruleFor(node: ts.Node): JsDocTypeRule | null {
-  if (node.kind === ts.SyntaxKind.AnyKeyword) {
+  if (node.kind === ts.SyntaxKind.AnyKeyword || isUntypedAnyParameter(node)) {
     return 'jsdocAny';
   }
   if (node.kind !== ts.SyntaxKind.JSDocAllType) {

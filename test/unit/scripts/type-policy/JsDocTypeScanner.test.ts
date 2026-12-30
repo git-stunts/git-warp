@@ -138,8 +138,24 @@ describe('findJsDocTypeHits', () => {
   });
 
   it.each([
-    '(any: string) => void',
+    '(any) => void',
+    '(string, any) => void',
+    'new (any) => Foo',
+    '{ f(any): void }',
     '(...any) => string',
+    '(any?) => void',
+  ])('counts a parameter named any without a type in {%s}', (type) => {
+    expect(hits(`/** @type {${type}} */`, 'export const x = 1;')).toEqual(['1 jsdocAny']);
+  });
+
+  it('reports the line of a parameter named any', () => {
+    expect(hits('/**', ' * @type {(...', ' *   any) => string}', ' */', 'export const x = 1;')).toEqual(['3 jsdocAny']);
+  });
+
+  it.each([
+    '(any: string) => void',
+    '{ f(any: string): void }',
+    '(value) => string',
     '{any: string}',
     'any is string',
     'typeof any',
