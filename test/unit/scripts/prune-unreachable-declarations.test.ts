@@ -119,6 +119,18 @@ describe('pruneUnreachableDeclarations', () => {
     })).toBe("import { type Shown } from './both.ts';\nexport default class Public {\n    shown: Shown;\n}\n");
   });
 
+  it('keeps a declaration that only a doc link of a reached member names', () => {
+    const text = [
+      'export declare const LIMIT = 8;',
+      'export default class Public {',
+      '    /** At most {@link LIMIT}. */',
+      '    size: number;',
+      '}',
+      '',
+    ].join('\n');
+    expect(pruned({ public: text })).toBe(text);
+  });
+
   it('leaves every entrypoint file as the compiler emitted it', () => {
     const entry = "/** @module Entry header. */\nexport { default as Public } from './src/public.ts';\n";
     const root = fixture({ public: 'export default class Public {\n}\n' }, entry);
@@ -130,6 +142,8 @@ describe('pruneUnreachableDeclarations', () => {
     ['a star export', "export * from './other.ts';\nexport default class Public {\n}\n"],
     ['a namespace import', "import * as other from './other.ts';\nexport default class Public {\n    other: other.Other;\n}\n"],
     ['an import type', "export default class Public {\n    other: import('./other.ts').Other;\n}\n"],
+    ['a global augmentation', 'declare global {\n    interface Added {\n    }\n}\nexport default class Public {\n}\n'],
+    ['a module augmentation', "declare module './other.ts' {\n    interface Other {\n        added: string;\n    }\n}\nexport default class Public {\n}\n"],
   ])('refuses %s, which the walk does not follow, before it writes a file', (_shape, text) => {
     const root = fixture({ public: text, other: 'export interface Other {\n}\nexport interface Extra {\n}\n' });
     expect(() => pruneUnreachableDeclarations(root)).toThrow('refusing to prune');

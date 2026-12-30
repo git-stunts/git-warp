@@ -7,7 +7,7 @@ export type BoundName = ts.ImportClause | ts.ImportSpecifier | ts.ExportSpecifie
 /**
  * The declarations that a consumer can reach by name or by type from the public
  * entrypoints: each exported name, each declaration that the text of a reached
- * declaration names, and each import or re-export on the way. The emitted
+ * declaration or a link in its doc blocks names, and each import or re-export on the way. The emitted
  * declaration of a private member has no type, so it reaches nothing.
  */
 export default class ReachableDeclarations {
@@ -70,6 +70,15 @@ export default class ReachableDeclarations {
       this.follow(this.checker.getSymbolAtLocation(node));
     }
     ts.forEachChild(node, (child) => { this.followNames(child); });
+    ts.getJSDocCommentsAndTags(node).forEach((doc) => { this.followLinks(doc); });
+  }
+
+  /** An editor shows a `{@link Name}` as a link only when the package declares the name. */
+  private followLinks(node: ts.Node): void {
+    if (ts.isJSDocLink(node) && node.name !== undefined) {
+      this.followNames(node.name);
+    }
+    ts.forEachChild(node, (child) => { this.followLinks(child); });
   }
 
   /** The symbol that a bound name stands for, one step along its chain of re-exports. */
