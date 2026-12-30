@@ -186,7 +186,7 @@ describe('generated v19 vocabulary contract', () => {
   it('keeps normative docs aligned on every canonical noun', () => {
     const paths = [
       'README.md',
-      'docs/migrations/v19/README.md',
+      'docs/migrations/v19/public-api.md',
       'docs/topics/api/README.md',
       'docs/topics/reference.md',
     ];

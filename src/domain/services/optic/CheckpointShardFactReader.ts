@@ -79,6 +79,9 @@ type BoundCheckpointShard =
   | Readonly<{ kind: 'asset'; handle: AssetHandle }>
   | Readonly<{ kind: 'bundle'; root: BundleHandle }>;
 
+/** Hidden edge records by node, and the most edges that one of them lists. */
+export type KnownHiddenEdges = Readonly<{ records: ReadonlyMap<string, HiddenEdgeRecord>; limit: number }>;
+
 export default class CheckpointShardFactReader {
   private readonly _source: CheckpointTailOpticSource;
 
@@ -217,18 +220,18 @@ export default class CheckpointShardFactReader {
 
   /**
    * The checkpoint's hidden edges of the given nodes, and the shards that hold
-   * them (#1663). `records` is null when the receipt is missing or does not
-   * count the hidden edge shards: then the checkpoint does not know them. With
-   * the count, a node without a record has no hidden edge.
+   * them (#1663). `known` is null when the receipt is missing or does not give
+   * the hidden edge limit: then the checkpoint does not know them. Otherwise an
+   * absent node without a record has no hidden edge.
    */
   async readHiddenEdges(basis: CheckpointTailIndexBasis, nodeIds: Iterable<string>): Promise<Readonly<{
-    records: ReadonlyMap<string, HiddenEdgeRecord> | null;
+    known: KnownHiddenEdges | null;
     shards: readonly ReadIdentityIndexShard[];
   }>> {
     const receiptToken = basis.manifest.livenessRoots.get(NODE_LIFECYCLE_RECEIPT_PATH);
-    if (receiptToken === undefined
-      || (await this._requireNodeLifecycleReceipt(basis, receiptToken)).hiddenEdgeShardCount === null) {
-      return { records: null, shards: [] };
+    const limit = receiptToken === undefined ? null : (await this._requireNodeLifecycleReceipt(basis, receiptToken)).hiddenEdgeLimit;
+    if (limit === null) {
+      return { known: null, shards: [] };
     }
     const nodes = [...nodeIds];
     const shards = shardIdentities([...new Set([NODE_LIFECYCLE_RECEIPT_PATH, ...nodes.map(hiddenEdgeShardPath)])]
@@ -238,7 +241,7 @@ export default class CheckpointShardFactReader {
       const shard = await this._decodeLivenessMember(basis, { path, token: oid }, (decoded) => decodeHiddenEdgeShard(decoded, path));
       recordsOf(shard, nodes).forEach((record) => records.set(record.nodeId, record));
     }
-    return { records, shards };
+    return { known: { records, limit }, shards };
   }
 
   nodeLifecycleShardIdentities(

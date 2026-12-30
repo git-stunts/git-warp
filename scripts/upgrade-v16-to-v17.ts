@@ -5,7 +5,7 @@ import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { createPersistence } from '../bin/cli/shared.ts';
 import { REF_PREFIX } from '../src/domain/utils/RefLayout.ts';
-import CliJsonFormatterAdapter from '../src/infrastructure/adapters/CliJsonFormatterAdapter.ts';
+import CliJsonFormatterAdapter from './migrations/v17.0.0/CliJsonFormatterAdapter.ts';
 import {
   upgradeCheckpointSchema,
   type CheckpointSchemaUpgradeResult,

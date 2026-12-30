@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const API_GUIDE = readFileSync(join(ROOT, 'docs/topics/api/README.md'), 'utf8');
 const ARCHITECTURE = readFileSync(join(ROOT, 'ARCHITECTURE.md'), 'utf8');
-const MIGRATION_GUIDE = readFileSync(join(ROOT, 'docs/migrations/v19/README.md'), 'utf8');
+const MIGRATION_GUIDE = readFileSync(join(ROOT, 'docs/migrations/v19/public-api.md'), 'utf8');
 const OPERATIONS_GUIDE = readFileSync(join(ROOT, 'docs/operations/README.md'), 'utf8');
 const ROOT_README = readFileSync(join(ROOT, 'README.md'), 'utf8');
 const TOPICS_INDEX = readFileSync(join(ROOT, 'docs/topics/README.md'), 'utf8');

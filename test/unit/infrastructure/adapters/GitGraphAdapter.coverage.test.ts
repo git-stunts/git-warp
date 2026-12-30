@@ -677,7 +677,7 @@ describe('GitTimelineHistoryAdapter coverage', () => {
 
     it('returns false when not an ancestor (exit code 1)', async () => {
       const err = Object.assign(new Error('not ancestor'), { details: { code: 1 } });
-      mockPlumbing.execute.mockRejectedValue(err);
+      mockPlumbing.execute.mockRejectedValueOnce(err).mockResolvedValueOnce('false\n');
 
       const ancestorOid = 'aaaa' + '0'.repeat(36);
       const descendantOid = 'bbbb' + '0'.repeat(36);
@@ -689,7 +689,7 @@ describe('GitTimelineHistoryAdapter coverage', () => {
 
     it('returns false when exit code 1 via exitCode property', async () => {
       const err = Object.assign(new Error('not ancestor'), { exitCode: 1 });
-      mockPlumbing.execute.mockRejectedValue(err);
+      mockPlumbing.execute.mockRejectedValueOnce(err).mockResolvedValueOnce('false\n');
 
       const ancestorOid = 'aaaa' + '0'.repeat(36);
       const descendantOid = 'bbbb' + '0'.repeat(36);
@@ -701,7 +701,7 @@ describe('GitTimelineHistoryAdapter coverage', () => {
 
     it('returns false when exit code 1 via code property', async () => {
       const err = Object.assign(new Error('not ancestor'), { code: 1 });
-      mockPlumbing.execute.mockRejectedValue(err);
+      mockPlumbing.execute.mockRejectedValueOnce(err).mockResolvedValueOnce('false\n');
 
       const ancestorOid = 'aaaa' + '0'.repeat(36);
       const descendantOid = 'bbbb' + '0'.repeat(36);

@@ -18,8 +18,8 @@ type SourcePaths = {
 const sourcePaths: SourcePaths = Object.freeze({
   warpGraph: sourcePath('../../../src/domain/WarpGraph.ts'),
   warpGraphBridge: sourcePath('../../../src/domain/warp/WarpGraphRuntimeBridge.ts'),
-  warpCore: sourcePath('../../../src/domain/WarpCore.ts'),
-  warpCoreProduct: sourcePath('../../../src/domain/warp/WarpCoreRuntimeProduct.ts'),
+  warpCore: sourcePath('../../../scripts/v18-to-v19/engine/WarpCore.ts'),
+  warpCoreProduct: sourcePath('../../../scripts/v18-to-v19/engine/WarpCoreRuntimeProduct.ts'),
   runtimeHostProduct: sourcePath('../../../src/domain/warp/RuntimeHostProduct.ts'),
   runtimeHost: sourcePath('../../../src/domain/RuntimeHost.ts'),
   runtimeHostBoot: sourcePath('../../../src/domain/warp/RuntimeHostBoot.ts'),

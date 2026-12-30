@@ -131,7 +131,7 @@ for (const key of expectedExportKeys.filter((name) => name !== './package.json')
 }
 const expectedBins = {
   'git-warp': './bin/git-warp',
-  'git-warp-v18-to-v19': './dist/scripts/v18-to-v19/migrate.js',
+  'git-warp-v18-to-v19': './dist/scripts/removed-migration-command.js',
   'git-warp-v20-to-v21': './dist/scripts/v20-to-v21/migrate.js',
 };
 if (Object.keys(metadata.bin).length !== Object.keys(expectedBins).length ||
@@ -146,7 +146,7 @@ const privateSubpaths = [
   '@git-stunts/git-warp/dist/index.js',
   '@git-stunts/git-warp/dist/src/application/Runtime.js',
   '@git-stunts/git-warp/dist/bin/git-warp.js',
-  '@git-stunts/git-warp/dist/scripts/v18-to-v19/migrate.js',
+  '@git-stunts/git-warp/dist/scripts/v20-to-v21/migrate.js',
   '@git-stunts/git-warp/scripts/hooks/post-merge.sh',
 ];
 for (const specifier of privateSubpaths) {
@@ -165,16 +165,11 @@ NODE
 
 test ! -e node_modules/.bin/warp-graph
 test -x node_modules/.bin/git-warp
-test -x node_modules/.bin/git-warp-v18-to-v19
+test -x node_modules/.bin/git-warp-v20-to-v21
 npx --no-install git-warp --help >/dev/null
-npx --no-install git-warp-v18-to-v19 --help >/dev/null
+npx --no-install git-warp-v20-to-v21 --help >/dev/null
 
 PACKAGE_DIR="$FIXTURE_DIR/node_modules/@git-stunts/git-warp"
-bash "$ROOT/scripts/smoke-packed-upgrade.sh" "$PACKAGE_DIR"
-# Normalize the installed entry to a physical path for this packed smoke check.
-# Direct and symlinked entry paths are covered by the upgrade CLI regressions.
-LEGACY_UPGRADE="$(cd "$PACKAGE_DIR" && pwd -P)/dist/scripts/upgrade-v16-to-v17.js"
-node "$LEGACY_UPGRADE" --help | grep -q 'npm run upgrade'
 test -f "$PACKAGE_DIR/scripts/hooks/post-merge.sh"
 test -f "$PACKAGE_DIR/docs/READINGS_AND_OPTICS.md"
 for guide in v19 v21; do test -f "$PACKAGE_DIR/docs/migrations/$guide/README.md"; done
@@ -277,22 +272,15 @@ run_doctor doctor-before.json
 node "$CHECK_PACKED" hook "$PACKAGE_DIR" "$REPO"
 run_doctor doctor-after.json
 
-# Migration discovery must load its full module graph from the artifact and
-# classify the fresh Lane as current. Without a terminal it refuses to confirm
-# and exits 1 before rehearsal, so the repository is never mutated.
+# The migration tool must load its full module graph from the artifact, and it
+# must refuse a v21 graph without a change to its refs.
 REFS_BEFORE=$(git -C "$REPO" for-each-ref)
 MIGRATE_STATUS=0
-npx --no-install git-warp-v18-to-v19 --repo "$REPO" --graph events --dry-run \
-  < /dev/null > migrate.txt 2>&1 || MIGRATE_STATUS=$?
-if [ "$MIGRATE_STATUS" -ne 1 ]; then
-  cat migrate.txt >&2
-  echo "git-warp-v18-to-v19 exited $MIGRATE_STATUS; expected the non-interactive refusal" >&2
-  exit 1
-fi
-grep -qF 'events — v19 current' migrate.txt
-grep -qF 'confirmation requires an interactive terminal' migrate.txt
-npm --prefix "$PACKAGE_DIR" --silent run upgrade -- --repo "$REPO" --dry-run --json > upgrade.json
+npx --no-install git-warp-v20-to-v21 --repo "$REPO" --graph events > migrate.txt || MIGRATE_STATUS=$?
+test "$MIGRATE_STATUS" -eq 1
+grep -qF '"reason":"not-pre-worldline"' migrate.txt
 test "$(git -C "$REPO" for-each-ref)" = "$REFS_BEFORE"
+bash "$ROOT/scripts/smoke-packed-older-versions.sh" "$ROOT" "$FIXTURE_DIR" "$TMP_ROOT/older-versions"
 node "$CHECK_PACKED" results "$FIXTURE_DIR"
 bash "$ROOT/scripts/smoke-packed-node-removal.sh" "$ROOT" "$PACKAGE_DIR" "$TMP_ROOT/lifecycle"
 bash "$ROOT/scripts/smoke-packed-attachments.sh" "$ROOT" "$FIXTURE_DIR"

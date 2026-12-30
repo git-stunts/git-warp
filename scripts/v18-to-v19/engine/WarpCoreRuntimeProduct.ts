@@ -1,12 +1,12 @@
-import type MaterializeCapability from '../capabilities/MaterializeCapability.ts';
-import type { EffectPipeline } from '../services/EffectPipeline.ts';
-import type { WarpGraphRuntimeSurface } from './WarpGraphRuntimeProduct.ts';
+import type MaterializeCapability from './MaterializeCapability.ts';
+import type { EffectPipeline } from '../../../src/domain/services/EffectPipeline.ts';
+import type { WarpGraphRuntimeSurface } from '../../../src/domain/warp/WarpGraphRuntimeProduct.ts';
 import {
   openRuntimeHostProduct,
   type RuntimeHostOpenInput,
   type RuntimeHostOpenOptions,
   type RuntimeHostProduct,
-} from './RuntimeHostProduct.ts';
+} from '../../../src/domain/warp/RuntimeHostProduct.ts';
 
 export type WarpCoreOpenOptions = RuntimeHostOpenOptions;
 export type WarpCoreOpenInput = RuntimeHostOpenInput;

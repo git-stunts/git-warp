@@ -1,25 +1,25 @@
 import WarpCore from './WarpCore.ts';
-import WarpError from './errors/WarpError.ts';
+import WarpError from '../../../src/domain/errors/WarpError.ts';
 
-import type { Aperture } from './types/Aperture.ts';
+import type { Aperture } from '../../../src/domain/types/Aperture.ts';
 import type {
   ObserverOptions,
   WorldlineOptions,
   TranslationCostResult,
-} from './capabilities/QueryCapability.ts';
+} from '../../../src/domain/capabilities/QueryCapability.ts';
 import type {
   SyncWithOptions,
   SyncWithResult,
-} from './capabilities/SyncCapability.ts';
+} from '../../../src/domain/capabilities/SyncCapability.ts';
 import type {
   SubscribeOptions,
   SubscriptionHandle,
   WatchOptions,
-} from './capabilities/SubscriptionCapability.ts';
-import type Observer from './services/query/Observer.ts';
-import type ProjectionHandle from './services/ProjectionHandle.ts';
-import type { Writer } from './warp/Writer.ts';
-import type { PatchBuilder } from './services/PatchBuilder.ts';
+} from '../../../src/domain/capabilities/SubscriptionCapability.ts';
+import type Observer from '../../../src/domain/services/query/Observer.ts';
+import type ProjectionHandle from '../../../src/domain/services/ProjectionHandle.ts';
+import type { Writer } from '../../../src/domain/warp/Writer.ts';
+import type { PatchBuilder } from '../../../src/domain/services/PatchBuilder.ts';
 
 type ContentMeta = Awaited<ReturnType<WarpCore['getContentMeta']>>;
 type PatchBuild = (patch: PatchBuilder) => void | Promise<void>;

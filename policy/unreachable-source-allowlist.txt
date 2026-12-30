@@ -11,7 +11,6 @@
 #814	src/application/RuntimeHostCommitMessageCodecDefaults.ts
 #814	src/application/provenance/BtrOperations.ts
 #814	src/continuumExports.ts
-#814	src/domain/WarpApp.ts
 #814	src/domain/artifacts/AppliedVVArtifact.ts
 #814	src/domain/artifacts/CheckpointArtifact.ts
 #814	src/domain/artifacts/FrontierArtifact.ts

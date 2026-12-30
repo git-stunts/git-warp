@@ -1,15 +1,15 @@
-import WarpError from './errors/WarpError.ts';
+import WarpError from '../../../src/domain/errors/WarpError.ts';
 import {
   openWarpCoreRuntimeProduct,
   type WarpCoreOpenInput,
   type WarpCoreRuntimeSurface,
-} from './warp/WarpCoreRuntimeProduct.ts';
+} from './WarpCoreRuntimeProduct.ts';
 
-import type CryptoPort from '../ports/CryptoPort.ts';
-import type { EffectPipeline } from './services/EffectPipeline.ts';
-import type { DeliveryObservation } from './types/DeliveryObservation.ts';
-import type { EffectEmission } from './types/EffectEmission.ts';
-import type { ExternalizationPolicy } from './types/ExternalizationPolicy.ts';
+import type CryptoPort from '../../../src/ports/CryptoPort.ts';
+import type { EffectPipeline } from '../../../src/domain/services/EffectPipeline.ts';
+import type { DeliveryObservation } from '../../../src/domain/types/DeliveryObservation.ts';
+import type { EffectEmission } from '../../../src/domain/types/EffectEmission.ts';
+import type { ExternalizationPolicy } from '../../../src/domain/types/ExternalizationPolicy.ts';
 
 /**
  * Full plumbing-facing WARP surface.

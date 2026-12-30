@@ -8,13 +8,14 @@
  * Oracle: a JoinReducer replay of all the operations.
  */
 import { describe, expect, it } from 'vitest';
-import { HIDDEN_EDGE_LIMIT } from '../../../../../src/domain/artifacts/HiddenEdgeRecord.ts';
 import { Dot, encodeDot } from '../../../../../src/domain/crdt/Dot.ts';
+import { hiddenEdgeShardPath } from '../../../../../src/domain/services/index/HiddenEdgeShardReader.ts';
+import computeShardKey from '../../../../../src/domain/utils/shardKey.ts';
 import EdgeAdd from '../../../../../src/domain/types/ops/EdgeAdd.ts';
 import NodeAdd from '../../../../../src/domain/types/ops/NodeAdd.ts';
 import NodeRemove from '../../../../../src/domain/types/ops/NodeRemove.ts';
 import {
-  edgesOf, replay, stepsOf, tailNeighborhood, tailWalk, type HarnessPatch,
+  edgesOf, replay, stepsOf, tailNeighborhood, tailNeighborhoodError, tailNeighborhoodPage, tailWalk, type HarnessPatch,
 } from '../../../../helpers/CheckpointTailLifecycleHarness.ts';
 
 const REFUSED = { kind: 'refused', reason: 'tail-neighborhood-needs-adjacency-witnesses' };
@@ -67,17 +68,106 @@ describe('a tail that adds the absent endpoint of a hidden edge (#1663)', () => 
     expect(await tailNeighborhood({ checkpoint, tail: [patch(5, add('gone', 10))] }, 'out', { node: 'absent' })).toEqual(edges());
   });
 
-  it('refuses every node when the tail adds a node with more hidden edges than a record lists', async () => {
-    const hub = (count: number): HarnessPatch =>
-      patch(3, ...Array.from({ length: count }, (_, index) => edge('hub', `far${String(index)}`, index + 10)));
-    const tail = [patch(4, add('hub', 9))];
-    const checkpoint = CHECKPOINT.slice(0, 2);
-    const visible = edges('out n gone rel', 'out n m rel');
+  describe('when the added node has more hidden edges than a record lists (#1682)', () => {
+    // hub -> far0..far3 and n -> hub, with the hub absent. The limit is 4.
+    const over = [...CHECKPOINT.slice(0, 2), patch(3, ...[0, 1, 2, 3].map((index) => add(`far${String(index)}`, index + 20))),
+      patch(4, ...[0, 1, 2, 3].map((index) => edge('hub', `far${String(index)}`, index + 30)), edge('n', 'hub', 40), edge('hub', 'gone2', 41))];
+    const scenario = { checkpoint: over, tail: [patch(5, add('hub', 9))] };
+    const options = { hiddenEdgeLimit: 4 };
 
-    expect(await tailNeighborhood({ checkpoint: [...checkpoint, hub(HIDDEN_EDGE_LIMIT)], tail }, 'out')).toEqual(visible);
-    expect(await tailNeighborhood({ checkpoint: [...checkpoint, hub(HIDDEN_EDGE_LIMIT + 1)], tail }, 'out')).toEqual(REFUSED);
-    expect(await tailNeighborhood({ checkpoint: [...checkpoint, hub(HIDDEN_EDGE_LIMIT + 1)], tail: [patch(4, add('new', 9))] }, 'out'))
-      .toEqual(visible);
+    it('answers the nodes and the scopes that no edge joins to it', async () => {
+      expect(await tailNeighborhood(scenario, 'both', { ...options, node: 'm' })).toEqual(edges('in m n rel', 'out m other rel'));
+      expect(await tailNeighborhood(scenario, 'in', options)).toEqual(edges());
+      expect(await tailNeighborhood(scenario, 'out', { ...options, node: 'far0' })).toEqual(edges());
+      expect(await tailNeighborhood(scenario, 'in', { ...options, node: 'gone2' })).toEqual(edges());
+      expect(await tailNeighborhood({ ...scenario, tail: [patch(5, add('new', 9))] }, 'out', options)).toEqual(edges('out n gone rel', 'out n m rel'));
+    });
+
+    it('refuses the node itself and each neighbor, and names the node, the limit and the command', async () => {
+      expect(await tailNeighborhood(scenario, 'out', options)).toEqual(REFUSED);
+      expect(await tailNeighborhood(scenario, 'in', { ...options, node: 'far3' })).toEqual(REFUSED);
+      expect(await tailNeighborhood(scenario, 'both', { ...options, node: 'hub' })).toEqual(REFUSED);
+      expect(await tailWalk(scenario, options)).toEqual(REFUSED);
+      for (const node of ['n', 'far3', 'hub']) {
+        const message = await tailNeighborhoodError(scenario, { ...options, node });
+        expect(message).toContain('node "hub", which has more hidden edges at the checkpoint than the limit of 4');
+        expect(message).toMatch(/run `git warp repair --lane \S+ --action materialization`/u);
+      }
+    });
+
+    it('answers the neighbor of another node over the limit that stays absent', async () => {
+      const hub2 = patch(5, ...[0, 1, 2, 3, 4].map((index) => edge('hub2', index === 0 ? 'm' : `far${String(index - 1)}`, index + 70)));
+      const both = { checkpoint: [...over, hub2], tail: [patch(6, add('hub', 9))] };
+
+      expect(await tailNeighborhood(both, 'both', { ...options, node: 'm' })).toEqual(edges('in m n rel', 'out m other rel'));
+      expect(await tailNeighborhood(both, 'both', { ...options, node: 'far0' })).toEqual(REFUSED);
+    });
+
+    it('answers and names the added node when no record is over the limit', async () => {
+      expect(await tailNeighborhood(scenario, 'both', { hiddenEdgeLimit: 6, node: 'm' })).toEqual(edges('in m n rel', 'out m other rel'));
+      expect(await tailNeighborhoodError(scenario, { hiddenEdgeLimit: 6 })).toContain('node "hub", which shows an edge that the checkpoint hides');
+    });
+
+    it('refuses a live node that is itself over the limit only when the tail adds another such node', async () => {
+      // `n` joins two absent hubs with five edges, so its own record is over the limit too.
+      const labels = ['a', 'b', 'c'].map((label, index) => new EdgeAdd({ from: 'n', to: 'hub', label, dot: Dot.create('A', index + 50) }));
+      const both = { ...scenario, checkpoint: [...over, patch(5, ...labels, new EdgeAdd({ from: 'n', to: 'hub', label: 'd', dot: Dot.create('A', 60) }))], tail: [patch(6, add('hub', 9))] };
+
+      expect(await tailNeighborhood(both, 'in', options)).toEqual(REFUSED);
+      expect(await tailNeighborhood({ ...both, tail: [patch(6, add('gone2', 9))] }, 'in', options)).toEqual(edges());
+    });
+
+    it('answers a live neighbor that the tail adds again while the node over the limit stays absent', async () => {
+      const again = { checkpoint: over, tail: [patch(5, add('far0', 9))] };
+      expect(edgesOf(replay(stepsOf([...over, ...again.tail])), 'far0', 'both')).toEqual([]);
+      for (const direction of ['in', 'out', 'both'] as const) {
+        expect(await tailNeighborhood(again, direction, { ...options, node: 'far0' })).toEqual(edges());
+      }
+      const page = await tailNeighborhoodPage(again, { ...options, node: 'far0', direction: 'both' });
+      expect(page.readIdentity.checkpointIndexShards.map(({ path }) => path)).toContain(`meta_${computeShardKey('far0')}.cbor`);
+
+      const withHub = { checkpoint: over, tail: [...again.tail, patch(6, add('hub', 10))] };
+      expect(await tailNeighborhoodError(withHub, { ...options, node: 'far0' })).toContain('node "hub", which has more hidden edges');
+      expect(await tailNeighborhoodError(withHub, { ...options, node: 'hub' })).toContain('node "hub", which has more hidden edges');
+      expect(await tailNeighborhood(withHub, 'in', { ...options, node: 'gone2' })).toEqual(edges());
+      const withGone = { checkpoint: over, tail: [patch(5, add('gone2', 9)), patch(6, add('hub', 10))] };
+      expect(await tailNeighborhoodError(withGone, { ...options, node: 'hub' })).toContain('node "hub", which has more hidden edges');
+    });
+
+    it('answers a live node over the limit when the tail adds it, or another live one, again', async () => {
+      // `n` and `m` are live, and each joins only absent hubs, with five edges.
+      const joins = ['n', 'm'].flatMap((from, node) => ['a', 'b', 'c', 'd', 'e'].map((label, index) =>
+        new EdgeAdd({ from, to: `hub${String(index)}`, label, dot: Dot.create('A', 100 + node * 10 + index) })));
+      const more = ['w', 'x', 'y', 'z'].flatMap((label, row) => [0, 1, 2, 3, 4].map((index) =>
+        new EdgeAdd({ from: `hub${String(index)}`, to: `far${String(row)}`, label, dot: Dot.create('A', 200 + row * 10 + index) })));
+      const checkpoint = [...over, patch(5, ...joins, ...more)];
+
+      for (const added of ['n', 'm']) {
+        expect(await tailNeighborhood({ checkpoint, tail: [patch(6, add(added, 9))] }, 'in', { ...options, node: 'm' })).toEqual(edges('in m n rel'));
+      }
+      // The answer for `m` depends on `n`, which is live at the checkpoint.
+      const page = await tailNeighborhoodPage({ checkpoint, tail: [patch(6, add('n', 9))] }, { ...options, node: 'm', direction: 'out' });
+      expect(page.readIdentity.checkpointIndexShards.map(({ path }) => path)).toContain(`meta_${computeShardKey('n')}.cbor`);
+    });
+
+    it('does not read a receipt without the limit as complete', async () => {
+      for (const node of ['n', 'm']) {
+        expect(await tailNeighborhood(scenario, 'both', { ...options, node, damage: 'receipt-without-hidden-edge-limit' })).toEqual(UNKNOWN);
+      }
+      // `gone2` is absent and the tail does not add it, so it has no visible edge.
+      expect(await tailNeighborhood(scenario, 'both', { ...options, node: 'gone2', damage: 'receipt-without-hidden-edge-limit' })).toEqual(edges());
+      const quiet = await tailNeighborhood({ ...scenario, tail: [] }, 'both', { ...options, node: 'm', damage: 'receipt-without-hidden-edge-limit' });
+      expect(quiet).toEqual(edges('in m n rel', 'out m other rel'));
+      expect(await tailNeighborhoodError(scenario, { ...options, damage: 'receipt-without-hidden-edge-limit' }))
+        .toContain('the checkpoint does not know its hidden edges');
+    });
+
+    it('lists the shard of the node that is read in the read identity, only when the added node is over the limit', async () => {
+      const paths = async (added: string) => (await tailNeighborhoodPage({ ...scenario, tail: [patch(5, add(added, 9))] }, { ...options, node: 'far0', direction: 'out' }))
+        .readIdentity.checkpointIndexShards.map(({ path }) => path);
+      expect(await paths('hub')).toEqual(expect.arrayContaining([hiddenEdgeShardPath('hub'), hiddenEdgeShardPath('far0')]));
+      expect(await paths('gone2')).not.toContain(hiddenEdgeShardPath('far0'));
+    });
   });
 
   it('refuses a node add when the receipt does not count the hidden edge shards', async () => {

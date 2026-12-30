@@ -12,7 +12,6 @@ const BASE_FILES = {
   'package.json': METADATA,
   'bin/git-warp': '#!/bin/sh',
   'dist/bin/git-warp.js': 'export {};',
-  'dist/scripts/upgrade-v16-to-v17.js': 'export {};',
   'dist/migrate.js': 'export {};',
   'dist/testing.js': 'export {};',
   'dist/index.js': "import '@scope/used/feature'; import 'fs'; import 'node:path'; import './cycle.js'; import('./lazy.js');",

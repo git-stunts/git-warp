@@ -1,7 +1,7 @@
 // @ts-nocheck
 
 import { AssetHandle as GitCasAssetHandle } from '@git-stunts/git-cas';
-import WarpCore from '../../src/domain/WarpCore.ts';
+import WarpCore from '../../scripts/v18-to-v19/engine/WarpCore.ts';
 import { Dot } from '../../src/domain/crdt/Dot.ts';
 import VersionVector from '../../src/domain/crdt/VersionVector.ts';
 import MemoryRuntimeStorageAdapter from '../../test/helpers/MemoryRuntimeStorageAdapter.ts';

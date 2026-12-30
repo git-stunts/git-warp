@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { openMemoryRuntimeHostProduct as openRuntimeHostProduct } from '../../helpers/MemoryRuntimeHost.ts';
 import InMemoryGraphAdapter from '../../../test/helpers/InMemoryGraphAdapter.ts';
-import { buildWarpCoreRuntimeSurface } from '../../../src/domain/warp/WarpCoreRuntimeProduct.ts';
+import { buildWarpCoreRuntimeSurface } from '../../../scripts/v18-to-v19/engine/WarpCoreRuntimeProduct.ts';
 
 import type { WarpIntentDescriptor } from '../../../src/domain/types/WarpIntentDescriptor.ts';
 

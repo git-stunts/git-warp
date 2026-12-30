@@ -6,6 +6,7 @@ import type {
 } from '../../../ports/WarpStateCachePort.ts';
 import type { PatchWithSha } from '../../capabilities/PatchCollector.ts';
 import WarpStream from '../../stream/WarpStream.ts';
+import isProvenPredecessor from './CandidateAncestry.ts';
 import type { MaterializeResult } from './MaterializeController.ts';
 import type {
   MaterializeLiveOptions,
@@ -172,13 +173,7 @@ export default class RetainedMaterializationResumeStrategy {
     if (targetTip === undefined) {
       return false;
     }
-    return candidateTip === targetTip || await this.#isAncestor(candidateTip, targetTip);
-  }
-
-  async #isAncestor(candidate: string, target: string): Promise<boolean> {
-    const { patches } = this.#runtime.deps;
-    return typeof patches.isAncestor === 'function'
-      && await patches.isAncestor(candidate, target);
+    return candidateTip === targetTip || await isProvenPredecessor(this.#runtime.deps.patches, candidateTip, targetTip);
   }
 
   async #completeAcquisition(

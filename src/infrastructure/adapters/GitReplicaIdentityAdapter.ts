@@ -3,6 +3,7 @@ import { link, mkdir, open, readFile, rename, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { setImmediate } from 'node:timers/promises';
 import ReplicaIdentity, { REPLICA_ID_ENTROPY_BYTES } from '../../domain/api/ReplicaIdentity.ts';
+import ShallowHistoryError from '../../domain/errors/ShallowHistoryError.ts';
 import WarpError from '../../domain/errors/WarpError.ts';
 import { drawEntropy } from '../../domain/utils/EntropyDraw.ts';
 import { buildWritersPrefix, parseWriterIdFromRef } from '../../domain/utils/RefLayout.ts';
@@ -132,7 +133,7 @@ export default class GitReplicaIdentityAdapter implements ReplicaIdentityPort {
     if (existing === options.tipSha) {
       return;
     }
-    if (existing !== null && await this.#history.isAncestor(options.tipSha, existing)) {
+    if (existing !== null && await this.#isProvenAncestor(options.tipSha, existing)) {
       return;
     }
     await this.#writeFileAtomic(tipsDir, targetPath, `${options.tipSha}\n`);
@@ -304,7 +305,19 @@ export default class GitReplicaIdentityAdapter implements ReplicaIdentityPort {
     if (remoteTip === currentTip) {
       return false;
     }
-    return currentTip === null || !(await this.#history.isAncestor(remoteTip, currentTip));
+    return currentTip === null || !(await this.#isProvenAncestor(remoteTip, currentTip));
+  }
+
+  /** The cut of a shallow clone can hide the answer (#1677). Without proof a tip counts as unrelated, which gives a new identity at worst. */
+  async #isProvenAncestor(ancestor: string, descendant: string): Promise<boolean> {
+    try {
+      return await this.#history.isAncestor(ancestor, descendant);
+    } catch (error) {
+      if (error instanceof ShallowHistoryError) {
+        return false;
+      }
+      throw error;
+    }
   }
 
   async #readPublishedTip(warpDir: string, graph: string, writer: string): Promise<string | null> {
