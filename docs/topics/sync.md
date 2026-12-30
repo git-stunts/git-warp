@@ -150,16 +150,16 @@ The same limits apply to the asset manifests, Merkle sub-manifests, bundle descr
 
 ## HTTP sync response limit
 
-v21.0.0 has no public HTTP sync client or server (see [v19 boundary](#v19-boundary)). Inside the package, the HTTP sync client that `syncWith` uses reads at most 512 MiB (536,870,912 bytes) of one response ([#1135](https://github.com/git-stunts/git-warp/issues/1135)). The limit is `DEFAULT_MAX_SYNC_RESPONSE_BYTES` in `src/infrastructure/adapters/FetchSyncHttpClientAdapter.ts`. No `syncWith` option changes it.
+v21.0.0 has no public HTTP sync client or server (see [v19 boundary](#v19-boundary)). Inside the package, the HTTP sync client that `syncWith` uses accepts a response body of at most 512 MiB (536,870,912 bytes) ([#1135](https://github.com/git-stunts/git-warp/issues/1135)). The limit is `DEFAULT_MAX_SYNC_RESPONSE_BYTES` in `src/infrastructure/adapters/FetchSyncHttpClientAdapter.ts`. No `syncWith` option changes it.
 
 The client checks the size before it parses the response:
 
-1. When the response has a decimal `Content-Length` over the limit, the client refuses the response and reads no byte of the body.
-2. In all other cases, the client counts the body bytes as they arrive. When the count passes the limit, the client stops the read and cancels the body. This count also applies when `Content-Length` is absent or smaller than the body.
+1. When the response has a decimal `Content-Length` over the limit, the client refuses the response and reads no chunk of the body. The platform can already have received some body bytes. The client cancels the body.
+2. In all other cases, the client counts the body bytes chunk by chunk as they arrive. It can count a chunk only after it has received the whole chunk. When a chunk makes the count pass the limit, the client discards that chunk and the chunks that it kept, cancels the body, and parses nothing. This count also applies when `Content-Length` is absent or smaller than the body.
 
 A refused response makes `syncWith` reject with a `SyncError` whose code is `E_SYNC_RESPONSE_TOO_LARGE`. Its context holds the HTTP `status` and the `maxBytes` limit. `syncWith` does not retry the refusal, because the same request gets the same response. The limit applies to bytes, not to time: `timeoutMs` stops when the response headers arrive, so it does not limit the body read.
 
-The limit bounds the bytes that the client reads. Peak memory while the client decodes an accepted response can be several times the response size, so size the process heap for the largest response that you accept.
+The limit bounds the body bytes that the client keeps and parses, not the bytes that it receives. A refused streamed response can pass the limit by up to one chunk, and the platform sets the chunk size. The platform can also buffer bytes that the client never reads. Peak memory while the client decodes an accepted response can be several times the response size, so size the process heap for the largest response that you accept.
 
 ### Basis for the limit
 
@@ -180,6 +180,18 @@ Before this limit, the only bound was the JavaScript string limit. On Node 22 a 
 This basis is the Node 22 string limit. Bun has a higher ceiling: on Bun 1.2 a string holds at most 2,147,483,647 code units, about 2 GiB. On Bun, the 512 MiB limit is therefore stricter than the runtime needs.
 
 A lower limit refuses honest syncs of large histories. For example, 64 MiB holds about 8,600 patches with short values, or about 1,800 patches with 1 KiB values. Paging the sync protocol, so that one response holds a bounded part of the history, is the route to a lower limit.
+
+## Sync timeout
+
+Inside the package, `syncWith` waits at most `timeoutMs` milliseconds for a peer to answer one attempt. The default is 10,000 (10 seconds), for an HTTP peer and for a direct peer in the same process ([#1429](https://github.com/git-stunts/git-warp/issues/1429)). With the default operation policy, a peer that does not answer in time causes a `SyncError` whose code is `E_SYNC_TIMEOUT`.
+
+- For an HTTP peer, the wait ends when the response headers arrive. `syncWith` retries a timeout, up to its `retries` option. If you give the HTTP client an operation policy that retries, the error is a `SyncError` with the code `E_SYNC_NETWORK` instead.
+- For a direct peer, the wait ends when the peer returns its response. The default operation policy asks the peer once. An injected policy that retries asks the peer again; each attempt has its own `timeoutMs`. If the last attempt times out, the error is `E_SYNC_TIMEOUT` with both policies, and its `cause` is the error of the policy. If the work of the peer fails first, also with a timeout of its own, you get the error of the peer. `syncWith` cannot stop the work of the peer; it discards an answer that arrives late. Set a larger `timeoutMs` for a peer that needs more than 10 seconds to read its history.
+
+Known limits for a direct peer with an injected operation policy:
+
+- `OperationPolicyPort` lets a policy start an attempt without an abort signal. `syncWith` then cannot see that the time limit passed, and you get the timeout error of the policy, not `E_SYNC_TIMEOUT`.
+- The retries of the injected policy do not cause a `retrying` status event.
 
 ## Verify
 

@@ -113,7 +113,7 @@ At the default refill of 10 requests per second, one peer that sends rejected 4 
 
 The limit does not do these things:
 
-- It does not separate clients that share a peer key. Clients behind one NAT gateway or one reverse proxy, or in one IPv6 /64, share one budget, and one of them can use all of it. The per-key limit does not make a shared address fair.
+- It does not separate clients that share a peer key. Clients behind one NAT gateway or one reverse proxy, or in one IPv6 /64, share one budget, and one of them can use all of it. The per-key limit does not make a shared address fair. This includes IPv4 clients that reach an IPv6 server through a NAT64 translator with the prefix `64:ff9b::/96`: all of them have the key `64:ff9b:0:0::/64` and share one budget. Clients of one Teredo server share a key in the same way. For such clients, set `peerRateLimit` large enough for their total traffic, or limit the rate at the translator.
 - It does not replace a rate limit at a reverse proxy. Behind a reverse proxy, every request has the address of the proxy. Limit the rate at the proxy, and set `peerRateLimit` large enough for the total traffic of the proxy.
 - It is not a distributed limiter. Each server process has its own peer table, and a restart clears the table.
 - It is not a global flood bound. Each peer key has its own budget. An attacker that sends from more distinct IPv4 addresses and IPv6 /64 prefixes than `maxTrackedPeers` is not limited by this gate, because the table evicts each key before that key sends again. A network with an IPv6 /48 has 65,536 /64 prefixes.

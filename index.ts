@@ -60,6 +60,7 @@ export { default as UnpublishedWriteReceipt } from './src/domain/api/Unpublished
 export { default as IndeterminateWriteReceipt } from './src/domain/api/IndeterminateWriteReceipt.ts';
 export type { PublicationStatus } from './src/domain/api/PublicationStatus.ts';
 export { default as WarpObstructionError } from './src/domain/errors/WarpObstructionError.ts';
+export { default as RetentionStoreOpenError } from './src/domain/errors/RetentionStoreOpenError.ts';
 export { default as WriteHistoryCorruptError } from './src/domain/errors/WriteHistoryCorruptError.ts';
 export { default as WriteHistoryUnavailableError } from './src/domain/errors/WriteHistoryUnavailableError.ts';
 export { default as LoggerPort } from './src/ports/LoggerPort.ts';

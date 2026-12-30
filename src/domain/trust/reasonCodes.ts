@@ -25,6 +25,8 @@ const TRUST_REASON_CODES = {
   KEY_UNKNOWN: 'KEY_UNKNOWN',
 
   // -- System -----------------------------------------------------------------
+  /** A port that trust evaluation needs is not configured; no evidence was read. */
+  TRUST_PORT_NOT_CONFIGURED: 'TRUST_PORT_NOT_CONFIGURED',
   /** Trust record ref does not exist. */
   TRUST_REF_MISSING: 'TRUST_REF_MISSING',
   /** Pinned commit does not exist or is invalid. */
@@ -53,6 +55,7 @@ const NEGATIVE_CODES: ReadonlySet<TrustReasonCode> = Object.freeze(new Set([
 ]));
 
 const SYSTEM_CODES: ReadonlySet<TrustReasonCode> = Object.freeze(new Set([
+  TRUST_REASON_CODES.TRUST_PORT_NOT_CONFIGURED,
   TRUST_REASON_CODES.TRUST_REF_MISSING,
   TRUST_REASON_CODES.TRUST_PIN_INVALID,
   TRUST_REASON_CODES.TRUST_RECORD_SCHEMA_INVALID,

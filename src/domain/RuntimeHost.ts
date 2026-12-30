@@ -41,7 +41,8 @@ import { computeStateHash } from './services/state/StateSerializer.ts';
 import MaterializeController, { type MaterializeResult } from './services/controllers/MaterializeController.ts';
 import RuntimePatchCollector from './warp/RuntimePatchCollector.ts';
 import RuntimeDetachedFactory from './warp/RuntimeDetachedFactory.ts';
-import BitmapNeighborProvider, { type LogicalIndex } from './services/index/BitmapNeighborProvider.ts';
+import BitmapNeighborProvider from './services/index/BitmapNeighborProvider.ts';
+import type { LogicalIndex } from './services/index/logicalIndexHelpers.ts';
 import { cloneState } from './services/JoinReducer.ts';
 import { diffStates, isEmptyDiff, type StateDiffResult } from './services/state/StateDiff.ts';
 import {
@@ -745,7 +746,7 @@ export default class RuntimeHost {
 
   admitIntent: IntentCapability['admitIntent'] = (...args) => this._intentController.admitIntent(...args);
   queueIntent: IntentCapability['queueIntent'] = (...args) => this._intentController.queueIntent(...args);
-  getWriterIntents: IntentCapability['getWriterIntents'] = (...args) => this._intentController.getWriterIntents(...args);
+  getStrandQueuedIntents: IntentCapability['getStrandQueuedIntents'] = (...args) => this._intentController.getStrandQueuedIntents(...args);
 
   hasNode: QueryCapability['hasNode'] = (...args) => this._queryController.hasNode(...args);
   getEdgeProps: QueryCapability['getEdgeProps'] = (...args) => this._queryController.getEdgeProps(...args);

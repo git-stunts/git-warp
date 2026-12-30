@@ -21,6 +21,8 @@ export default class ReadPageSessions {
   readonly #consumed = new WeakMap<PageContinuation, ReadAccounting>();
   readonly #pins = new Map<object, () => Promise<void>>();
   readonly #pendingPins = new Set<Promise<boolean>>();
+  /** The release in flight for each pager whose pin is being released. */
+  readonly #releasing = new Map<object, Promise<void>>();
   #closed = false;
 
   /** True once `close()` has ended this session registry (#1484). */
@@ -57,12 +59,33 @@ export default class ReadPageSessions {
     return true;
   }
 
+  /**
+   * Releases the pin that `pager` holds. Concurrent calls for one pager share one
+   * release, so its callback runs once (#1500). A failed release keeps the pin, and
+   * the next call tries again.
+   */
   async release(pager: object): Promise<void> {
-    const release = this.#pins.get(pager);
-    if (release) {
-      await release();
-      this.#pins.delete(pager);
+    const inFlight = this.#releasing.get(pager);
+    if (inFlight !== undefined) {
+      await inFlight;
+      return;
     }
+    const release = this.#pins.get(pager);
+    if (release === undefined) {
+      return;
+    }
+    const releasing = this.#releasePin(pager, release);
+    this.#releasing.set(pager, releasing);
+    try {
+      await releasing;
+    } finally {
+      this.#releasing.delete(pager);
+    }
+  }
+
+  async #releasePin(pager: object, release: () => Promise<void>): Promise<void> {
+    await release();
+    this.#pins.delete(pager);
   }
 
   async releasePins(): Promise<void> {

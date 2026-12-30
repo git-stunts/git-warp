@@ -1,12 +1,25 @@
 import { setImmediate } from 'node:timers/promises';
+import { CommandRetryPolicy } from '@git-stunts/plumbing';
 import nullLogger from '../../domain/utils/nullLogger.ts';
 import type LoggerPort from '../../ports/LoggerPort.ts';
 import PackMaintenancePort from '../../ports/PackMaintenancePort.ts';
 import type { GitPlumbing } from './gitErrorClassification.ts';
 import { PACK_COUNT_THRESHOLD, type default as GitPackDirectory } from './GitPackDirectory.ts';
+import PackMaintenanceError from './PackMaintenanceError.ts';
+import type PackMaintenanceFailure from './PackMaintenanceFailure.ts';
+import PackPreflightFailure from './PackPreflightFailure.ts';
+import PackRecountFailure from './PackRecountFailure.ts';
+import PackRepackFailure from './PackRepackFailure.ts';
 
 /** The only repack form `@git-stunts/plumbing` allows (#1100). */
 const REPACK = Object.freeze(['repack', '--geometric=2', '-d']);
+
+/**
+ * One attempt: a repack changes the repository, so git-warp never runs it again after an error.
+ * Plumbing stops the process at 120 s. The total budget is above that, because plumbing also
+ * refuses a command that completed after the total budget, 30 s by default.
+ */
+const RUN_ONCE = Object.freeze(new CommandRetryPolicy({ maxAttempts: 1, totalTimeout: 150_000 }));
 
 /**
  * Runs `git repack --geometric=2 -d` when a save leaves more than
@@ -14,13 +27,18 @@ const REPACK = Object.freeze(['repack', '--geometric=2', '-d']);
  *
  * The repack rolls the small packs up into one new pack and keeps every object of them,
  * unreachable objects too. Git deletes an old pack only after the new pack is in place, so a
- * failed repack leaves the old packs as they were. Saves that end while maintenance runs
+ * repack that stops early loses no object. Saves that end while maintenance runs
  * share one more count after it. One process runs at most one repack of a repository at a
  * time; separate processes are not coordinated, and Git keeps their repacks safe.
  *
+ * A failure is a {@link PackMaintenanceFailure} of the stage that it stopped: before the repack,
+ * in the repack command, or in the count after it. The logger gets one warning for each run.
+ *
  * A repack can leave more packs than the threshold: it failed, or the packs are marked
  * `.keep`. The next repack then waits for another threshold of new packs, so that a
- * repository which cannot be repacked does not pay for a repack after every save.
+ * repository which cannot be repacked does not pay for a repack after every save. When the
+ * count after the repack is not known, the wait starts from the count before it. A later count at
+ * or below the threshold ends the wait.
  */
 export default class GitGeometricRepackAdapter extends PackMaintenancePort {
   /** The pack directories that this process is repacking now. */
@@ -62,34 +80,58 @@ export default class GitGeometricRepackAdapter extends PackMaintenancePort {
     while (this.#noted) {
       await this.#saveReturned();
       this.#noted = false;
-      try {
-        await this.#maintain();
-      } catch (error) {
-        this.#logger.warn('Pack maintenance failed; the existing packs are unchanged', {
-          reason: error instanceof Error ? error.message : String(error),
-        });
+      const failure = await this.#maintain();
+      if (failure !== null) {
+        this.#logger.warn(failure.message(), failure.fields());
       }
     }
     this.#running = null;
   }
 
-  async #maintain(): Promise<void> {
-    const directory = await this.#packs.path();
-    const count = await this.#packs.count();
-    if (count <= PACK_COUNT_THRESHOLD) {
+  async #maintain(): Promise<PackMaintenanceFailure | null> {
+    const found = await attempted(async () => ({ directory: await this.#packs.path(), packsBefore: await this.#packs.count() }));
+    if (found instanceof PackMaintenanceError) {
+      return new PackPreflightFailure(found);
+    }
+    const { directory, packsBefore } = found;
+    if (packsBefore <= PACK_COUNT_THRESHOLD) {
       this.#limit = PACK_COUNT_THRESHOLD;
-      return;
+      return null;
     }
-    if (count <= this.#limit || GitGeometricRepackAdapter.#repacking.has(directory)) {
-      return;
+    if (packsBefore <= this.#limit || GitGeometricRepackAdapter.#repacking.has(directory)) {
+      return null;
     }
+    return await this.#repacked(directory, packsBefore);
+  }
+
+  /** Runs the repack and counts again. A failed count never hides how the command ended. */
+  async #repacked(directory: string, packsBefore: number): Promise<PackMaintenanceFailure | null> {
+    const command = await attempted(async () => await this.#repack(directory));
+    const after = await attempted(async () => await this.#packs.count());
+    this.#limit = limitAfterRepack(after instanceof PackMaintenanceError ? packsBefore : after);
+    if (command instanceof PackMaintenanceError) {
+      return new PackRepackFailure({ command, packsBefore, after });
+    }
+    return after instanceof PackMaintenanceError ? new PackRecountFailure({ error: after, packsBefore }) : null;
+  }
+
+  /** However the command ends, a later repack of the directory can start. */
+  async #repack(directory: string): Promise<string> {
     GitGeometricRepackAdapter.#repacking.add(directory);
     try {
-      await this.#plumbing.execute({ args: [...REPACK] });
+      return await this.#plumbing.execute({ args: [...REPACK], retryPolicy: RUN_ONCE });
     } finally {
       GitGeometricRepackAdapter.#repacking.delete(directory);
-      this.#limit = limitAfterRepack(await this.#packs.count());
     }
+  }
+}
+
+/** The result of a step, or what its failure said. It never rejects. */
+async function attempted<T>(step: () => Promise<T>): Promise<T | PackMaintenanceError> {
+  try {
+    return await step();
+  } catch (error) {
+    return new PackMaintenanceError(error);
   }
 }
 

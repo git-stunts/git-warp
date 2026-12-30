@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import IndeterminateWriteReceipt from '../../../../../src/domain/api/IndeterminateWriteReceipt.ts';
 import UnpublishedWriteReceipt from '../../../../../src/domain/api/UnpublishedWriteReceipt.ts';
+import PersistenceError from '../../../../../src/domain/errors/PersistenceError.ts';
+import WriteAttemptJournalUnavailableError from '../../../../../src/domain/errors/WriteAttemptJournalUnavailableError.ts';
 import CustodyAcknowledged from '../../../../../src/domain/services/custody/CustodyAcknowledged.ts';
 import type { CustodyTransition } from '../../../../../src/domain/services/custody/CustodyOutcome.ts';
 import CustodyRefused from '../../../../../src/domain/services/custody/CustodyRefused.ts';
@@ -255,7 +257,7 @@ async function mixedStore(retired: number): Promise<{ readonly fixture: WriteRec
   const logger = new CapturingLogger();
   const fixture = new WriteRecoveryFixture(new ObservationCustodyService({
     custody: ledger, support: new ScriptedSupport(), codec: new ObservationCustodyCborCodec(codec), crypto: new NodeCryptoAdapter(),
-    attempts: { next: () => new ObservationAttemptId('9'.repeat(32)) },
+    attempts: { next: vi.fn<() => ObservationAttemptId>() },
   }), logger);
   await fixture.journal.save(recordOf(0, TIP));
   const oid = await fixture.history.writeBlob(codec.encode({ version: 1 }));
@@ -289,7 +291,21 @@ describe('ConeWriteRecovery sweep reports refs in another layout (#1107)', () =>
 
     expect(logger.heard).toHaveLength(1);
     expect(logger.heard[0]?.fields).toMatchObject({ count: SWEEP_LIMIT });
+    expect(logger.heard[0]?.message).toContain('`count` covers only the refs that this sweep read; the clone can hold more');
     expect(logger.heard[0]?.fields['refs']).toHaveLength(SWEEP_LIMIT);
+  });
+
+  it('does not call a record altered or corrupt when only a transient failure stops its recovery, and keeps it', async () => {
+    const { fixture, logger } = await mixedStore(0);
+    const readOutcome = vi.spyOn(fixture.journal, 'readOutcome').mockRejectedValue(
+      new WriteAttemptJournalUnavailableError('read an outcome', new PersistenceError('Ref I/O error', PersistenceError.E_REF_IO)),
+    );
+
+    await fixture.recovery.sweep();
+
+    expect(readOutcome).toHaveBeenCalledTimes(1);
+    expect(logger.heard).toEqual([]);
+    expect([...(await fixture.history.readRefTargets('refs/warp-local/g/write-attempts/')).keys()]).toEqual([attemptRef(0)]);
   });
 
   it('says nothing when every record is in a layout it reads', async () => {

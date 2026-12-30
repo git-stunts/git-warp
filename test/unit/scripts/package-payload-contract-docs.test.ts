@@ -5,7 +5,6 @@ import { z } from 'zod';
 import PackagePayloadPolicy from '../../../scripts/package-payload/PackagePayloadPolicy.ts';
 import PackedArtifactBoundaryAdapter from '../../../src/infrastructure/adapters/PackedArtifactBoundaryAdapter.ts';
 
-const CHANGELOG = readFileSync(new URL('../../../CHANGELOG.md', import.meta.url), 'utf8');
 const PACKAGE_PAYLOAD_CONTRACT = readFileSync(
   new URL('../../../docs/operations/package-payload.md', import.meta.url),
   'utf8'
@@ -50,9 +49,10 @@ function isPublishedTarget(target: string): boolean {
 
 describe('package payload contract documentation', () => {
   it('documents only the current package payload ceilings', () => {
-    const packaging = CHANGELOG.split('### Packaging\n')[1]?.split('\n## ')[0] ?? '';
+    const statements = PACKAGE_PAYLOAD_CONTRACT.split('\n').filter((line) => line.startsWith('The current ceilings are '));
     const policy = new PackagePayloadPolicy();
-    expect(packaging.match(/\b\d{1,3}(?:,\d{3})+\b/gu)).toEqual(
+    expect(statements).toHaveLength(1);
+    expect(statements[0]?.match(/\b\d{1,3}(?:,\d{3})+\b/gu)).toEqual(
       [policy.maxPackedBytes, policy.maxUnpackedBytes, policy.maxEntryCount]
         .map((limit) => limit.toLocaleString('en-US'))
     );

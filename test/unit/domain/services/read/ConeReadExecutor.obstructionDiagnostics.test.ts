@@ -36,10 +36,9 @@ import OwnedReferencePatchObstruction from '../../../../../src/domain/services/O
 import ConeReadExecutor from '../../../../../src/domain/services/read/ConeReadExecutor.ts';
 import HistoricalConeReadExecutor from '../../../../../src/domain/services/read/HistoricalConeReadExecutor.ts';
 import RetainedConeRead from '../../../../../src/domain/services/read/RetainedConeRead.ts';
-import type LogFields from '../../../../../src/domain/types/log/LogFields.ts';
 import { EventId } from '../../../../../src/domain/utils/EventId.ts';
 import nodeCrypto from '../../../../../src/infrastructure/adapters/NodeCryptoSingleton.ts';
-import LoggerPort from '../../../../../src/ports/LoggerPort.ts';
+import CapturingLogger, { type HeardLog } from '../../../../helpers/CapturingLogger.ts';
 import { directoryRoots } from '../../../../helpers/selectionDirectoryFixtures.ts';
 import { owned } from '../../../../helpers/graphReferenceFixtures.ts';
 import InMemoryConeRecordStore from '../../../../helpers/InMemoryConeRecordStore.ts';
@@ -58,8 +57,9 @@ const OWNED = new ConeOwnedReferenceObstruction(new OwnedReferencePatchObstructi
 }));
 
 // Each kind with the cause and the read hint codes its receipt carries (#1039, #819, #1052).
+const SHARED_DOT = new ConeSharedDotObstruction({ set: 'node', dot: new Dot('alice', 1), elements: ['note:keep', 'note:drop'], patchSha: SHA_A });
 const KINDS: ReadonlyArray<readonly [string, ConeObstruction, string, readonly string[]]> = [
-  ['a shared dot', new ConeSharedDotObstruction({ set: 'node', dot: new Dot('alice', 1), elements: ['note:keep', 'note:drop'], patchSha: SHA_A }), 'cone_shared_dot', []],
+  ['a shared dot', SHARED_DOT, 'cone_shared_dot', []],
   ['contended folds', new ConeContendedObstruction('events', 4), 'cone_contended', ['retry_read']],
   ['an unrecoverable value', RECOVERY, 'cone_recovery', []],
   ['an unavailable historical patch', new HistoricalPatchUnavailableObstruction(RECOVERY), 'E_HISTORICAL_PATCH_UNAVAILABLE', []],
@@ -78,19 +78,6 @@ const KINDS: ReadonlyArray<readonly [string, ConeObstruction, string, readonly s
   ['a captured basis that cannot be reconstructed', new ConeCapturedBasisObstruction(), 'captured-traversal-unavailable', []],
 ];
 
-type Entry = { readonly level: string; readonly message: string; readonly context: LogFields | undefined };
-
-/** Keeps every entry it is given, at any level. */
-class RecordingLog extends LoggerPort {
-  readonly entries: Entry[] = [];
-
-  override debug(message: string, context?: LogFields): void { this.entries.push({ level: 'debug', message, context }); }
-  override info(message: string, context?: LogFields): void { this.entries.push({ level: 'info', message, context }); }
-  override warn(message: string, context?: LogFields): void { this.entries.push({ level: 'warn', message, context }); }
-  override error(message: string, context?: LogFields): void { this.entries.push({ level: 'error', message, context }); }
-  override child(): LoggerPort { return this; }
-}
-
 function access(): { authorizeRead(): Promise<WarpReadGrant | WarpAccessDenied> } {
   return { authorizeRead: () => Promise.resolve(GRANT) };
 }
@@ -99,14 +86,14 @@ function cone(): ConeLaneBasis {
   return ConeLaneBasis.ofLane({ lane: 'graph', store: new InMemoryConeRecordStore(), feed: new MemoryConeFeed('graph') });
 }
 
-function obstructionLogs(log: RecordingLog): readonly Entry[] {
-  return log.entries.filter((entry) => entry.message === 'A read was obstructed');
+function obstructionLogs(log: CapturingLogger): readonly HeardLog[] {
+  return log.heard.filter((entry) => entry.message === 'A read was obstructed');
 }
 
 describe('ConeReadExecutor records the instance detail of an obstruction (#1520)', () => {
   it.each(KINDS)('records the detail of %s with its cause, and keeps the detail out of the receipt', async (_label, obstruction, cause, hintCodes) => {
     using acquire = vi.spyOn(ConeLaneBasis.prototype, 'acquireCurrentObservation').mockResolvedValueOnce(obstruction);
-    const log = new RecordingLog();
+    const log = new CapturingLogger();
     const executor = new ConeReadExecutor({ graph: 'graph', access: access(), cone: () => Promise.resolve(cone()), logger: log });
 
     const observation = await executor.read(REQUEST);
@@ -117,7 +104,7 @@ describe('ConeReadExecutor records the instance detail of an obstruction (#1520)
     expect(receipt.cause).toBe(cause);
     expect(obstructionLogs(log)).toEqual([{
       level: 'warn', message: 'A read was obstructed',
-      context: {
+      fields: {
         detail: obstruction.describe(), cause, graph: 'graph', observer: 'person:reader', purpose: 'todos:display/v1', question: 'node.presence/v1',
       },
     }]);
@@ -135,18 +122,18 @@ describe('ConeReadExecutor records the instance detail of an obstruction (#1520)
       open: vi.fn<ConstructorParameters<typeof RetainedConeRead>[0]['open']>(), crypto: nodeCrypto,
       record: { encode: vi.fn<() => Uint8Array>(), dependencies: vi.fn<() => []>() },
     });
-    const log = new RecordingLog();
+    const log = new CapturingLogger();
     const executor = new ConeReadExecutor({ graph: 'graph', access: access(), cone: () => Promise.resolve(cone()), retention, logger: log });
 
     const receipt = await (await executor.read({ ...REQUEST, retention: 'coordinate' })).receipt;
 
     expect(retained).toHaveBeenCalledOnce();
     expect(receipt).toMatchObject({ status: 'failed', cause: 'cone_writer_diverged' });
-    expect(obstructionLogs(log).map((entry) => entry.context)).toEqual([expect.objectContaining({ detail: diverged.describe(), cause: 'cone_writer_diverged' })]);
+    expect(obstructionLogs(log).map((entry) => entry.fields)).toEqual([expect.objectContaining({ detail: diverged.describe(), cause: 'cone_writer_diverged' })]);
   });
 
   it('still returns its receipt when no logger is configured', async () => {
-    using acquire = vi.spyOn(ConeLaneBasis.prototype, 'acquireCurrentObservation').mockResolvedValueOnce(KINDS[0]?.[1] ?? OWNED);
+    using acquire = vi.spyOn(ConeLaneBasis.prototype, 'acquireCurrentObservation').mockResolvedValueOnce(SHARED_DOT);
     const executor = new ConeReadExecutor({ graph: 'graph', access: access(), cone: () => Promise.resolve(cone()) });
 
     const receipt = await (await executor.read(REQUEST)).receipt;
@@ -162,7 +149,7 @@ describe('HistoricalConeReadExecutor records the instance detail of an owned-ref
     const resolver = new HistoricalBasisResolver({ lane: 'events', store, verifyLaneRevision: () => Promise.resolve(true) });
     const held = new StoredConeBasis(new ConeBasis({ ...ConeBasis.empty(), ownedReferences: ConeOwnedReferenceMark.HELD }), SHA_B);
     using resolve = vi.spyOn(HistoricalBasisResolver.prototype, 'fromRevision').mockResolvedValueOnce(held);
-    const log = new RecordingLog();
+    const log = new CapturingLogger();
     const executor = new HistoricalConeReadExecutor({ graph: 'events', store, access: access(), resolver, logger: log });
 
     const receipt = await (await executor.read({ ...REQUEST, target: { kind: 'revision', revision: SHA_B } })).receipt;
@@ -172,8 +159,8 @@ describe('HistoricalConeReadExecutor records the instance detail of an owned-ref
     const [entry] = obstructionLogs(log);
     expect(obstructionLogs(log)).toHaveLength(1);
     expect(entry?.level).toBe('warn');
-    expect(entry?.context).toMatchObject({ cause: 'E_GRAPH_REFERENCE_ADMISSION_CLOSED', graph: 'events' });
-    expect(entry?.context?.['detail']).toContain(`historical cone basis ${SHA_B}`);
+    expect(entry?.fields).toMatchObject({ cause: 'E_GRAPH_REFERENCE_ADMISSION_CLOSED', graph: 'events' });
+    expect(entry?.fields['detail']).toContain(`historical cone basis ${SHA_B}`);
     assert(receipt instanceof FailedObservationReceipt, 'expected a failed receipt');
     expect(receipt.repairHints.map((hint) => hint.code)).toEqual(['await_owned_reference_admission']);
     expect(JSON.stringify(receipt)).not.toContain(SHA_B);

@@ -404,13 +404,13 @@ describe('the bitmap read and shard size row that #1159 closes', () => {
 });
 
 describe('statements that depend on the register', () => {
-  it('limits the unreleased bitmap changelog to candidate visits', () => {
-    const unreleased = section(readFileSync('CHANGELOG.md', 'utf8'), '## [Unreleased]')
-      .replace(/\s+/gu, ' ');
+  // The entry moves from the unreleased section to a dated one at the release, so the test reads the whole file.
+  it('limits the bitmap changelog entry to candidate visits', () => {
+    const changelog = readFileSync('CHANGELOG.md', 'utf8').replace(/\s+/gu, ' ');
 
-    expect(unreleased).toContain('The budget bounds only stored-candidate visits, not total page work.');
-    expect(unreleased).toContain('Whole shards are decoded before candidate selection.');
-    expect(unreleased).not.toContain('A checkpoint neighbourhood page does bounded work');
+    expect(changelog).toContain('The budget bounds only stored-candidate visits, not total page work.');
+    expect(changelog).toContain('Whole shards are decoded before candidate selection.');
+    expect(changelog).not.toContain('A checkpoint neighbourhood page does bounded work');
   });
 
   it('no longer defers the register update to #1032', () => {

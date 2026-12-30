@@ -3,14 +3,21 @@ import ConeRecordError from '../../domain/errors/ConeRecordError.ts';
 import ConeFrontier from '../../domain/services/cone/ConeFrontier.ts';
 import ConeWriterPosition from '../../domain/services/cone/ConeWriterPosition.ts';
 import type CodecPort from '../../ports/CodecPort.ts';
+import StoredConePart from './StoredConePart.ts';
 
 const FRONTIER_KIND = 'cone-frontier';
+const REFUSAL = 'Stored cone frontier does not decode';
+const STORED = new StoredConePart(REFUSAL);
 const FRONTIER_WIRE = z.object({
   kind: z.literal(FRONTIER_KIND),
   writers: z.array(z.tuple([z.string(), z.string(), z.number()])),
 });
 
-/** CBOR codec for the writer frontier a cone basis has folded. */
+/**
+ * CBOR codec for the writer frontier a cone basis has folded. A stored frontier that does not
+ * decode, or that names a position no writer can have, is a corrupt cone record, not corrupt patch
+ * history: the frontier is derived from the writer chains (#1111).
+ */
 export default class ConeFrontierCborCodec {
   readonly #codec: CodecPort;
 
@@ -24,12 +31,12 @@ export default class ConeFrontierCborCodec {
   }
 
   decode(bytes: Uint8Array): ConeFrontier {
-    const parsed = FRONTIER_WIRE.safeParse(this.#codec.decode<unknown>(bytes));
+    const parsed = FRONTIER_WIRE.safeParse(STORED.decoded(this.#codec, bytes));
     if (!parsed.success) {
-      throw new ConeRecordError('Stored cone frontier does not decode', { code: 'E_CONE_RECORD_CORRUPT' });
+      throw new ConeRecordError(REFUSAL, { code: 'E_CONE_RECORD_CORRUPT' });
     }
-    return new ConeFrontier(new Map(parsed.data.writers.map(([writerId, sha, lamport]) => [
+    return STORED.built(() => new ConeFrontier(new Map(parsed.data.writers.map(([writerId, sha, lamport]) => [
       writerId, new ConeWriterPosition(sha, lamport),
-    ])));
+    ]))));
   }
 }

@@ -16,7 +16,7 @@ const STATIC_GATES = [
   'npm run lint:sludge', 'npm run lint:semgrep', 'npm run lint:contamination', 'npm run lint:quarantine-graduate',
   'scripts/public-surface/check-history.ts', 'scripts/source-reachability/check-source-history.ts',
   'npm run typecheck:surface', 'npm run lint:md', 'npm run lint:md:code', 'npm run lint:docs-topology',
-  'npm run audit:locked',
+  'npm run audit:locked', 'scripts/release-changelog/CheckChangelogEdits.ts',
 ];
 const ADVISORY = ['npm run typecheck:src', 'npm run typecheck:test'];
 const DOCKER_GATES = [

@@ -57,7 +57,14 @@ function descriptorSnapshot(descriptors: StrandStorePort, graph: string, strandI
 
 export function readStrandBasisDescriptor(bytes: Uint8Array, graph: string, strandId: string): ReturnType<typeof parseStrandBlob> {
   const descriptor = parseStrandBlob(bytes, 'strand read basis');
-  if (descriptor.graphName !== graph || descriptor.genesis.lane !== graph || descriptor.strandId !== strandId) {
+  // The same code as the strand lookup: a well-formed descriptor of another graph is not corrupt (#1403).
+  if (descriptor.graphName !== graph) {
+    throw new StrandError('The stored strand belongs to another graph', {
+      code: StrandError.E_STRAND_GRAPH_MISMATCH,
+      context: { graphName: graph, strandId, descriptorGraphName: descriptor.graphName },
+    });
+  }
+  if (descriptor.genesis.lane !== graph || descriptor.strandId !== strandId) {
     throw new StrandError('The stored strand does not match the issued identity', { code: StrandError.E_STRAND_CORRUPT });
   }
   if (descriptor.baseObservation.lamportCeiling !== null) {

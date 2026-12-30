@@ -215,13 +215,13 @@
     "yaml": "^2.9.0"
   },
   "overrides": {
-    "eslint": { "minimatch": "11.0.10" },
-    "@eslint/config-array": { "minimatch": "11.0.10" },
-    "@typescript-eslint/typescript-estree": { "minimatch": "11.0.10" },
+    "eslint": { "minimatch": "11.0.25" },
+    "@eslint/config-array": { "minimatch": "11.0.25" },
+    "@typescript-eslint/typescript-estree": { "minimatch": "11.0.25" },
     "@vercel/nft": { "glob": "14.0.7" },
-    "@mapbox/node-pre-gyp": { "tar": "8.0.4" },
+    "@mapbox/node-pre-gyp": { "tar": "8.2.3" },
     "markdownlint-cli": {
-      "minimatch": "11.0.10",
+      "minimatch": "11.0.25",
       "js-yaml": "5.4.2",
       "smol-toml": "1.9.0"
     },

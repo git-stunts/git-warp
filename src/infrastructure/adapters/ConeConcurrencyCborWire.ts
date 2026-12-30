@@ -8,7 +8,12 @@ import ConeEvictedValue from '../../domain/services/cone/ConeEvictedValue.ts';
 import ConeLifecycleEvent from '../../domain/services/cone/ConeLifecycleEvent.ts';
 import { isPropValue } from '../../domain/types/PropValue.ts';
 import { EventId } from '../../domain/utils/EventId.ts';
+import { requireIdentity } from '../../domain/services/cone/ConeRecordValidation.ts';
 import { compareStrings } from '../../domain/utils/StringComparison.ts';
+import StoredConePart from './StoredConePart.ts';
+
+const REFUSAL = 'Stored cone record has malformed concurrency';
+const STORED = new StoredConePart(REFUSAL);
 
 type EventWire = [number, string, string, number];
 type ClocksWire = Array<[string, number]>;
@@ -47,8 +52,18 @@ export function decodeConcurrency(wire: unknown, codec: CodecPort): ConeConcurre
   }
   return new ConeConcurrency({
     hint: { racedKeys: requireArray(fields['k']).map(requireString), lifecycleRaced: requireBoolean(fields['l']) },
-    load: () => decodeSets(codec.decode<unknown>(bytes)),
+    load: () => loadSets(bytes, codec),
   });
+}
+
+/**
+ * Loads the deferred sets. This runs after the record store has decoded the record, so it names the
+ * damage itself: sets that do not decode, or that hold a value no event can have, are a corrupt cone
+ * record, not corrupt patch history (#1111). A defect in that check stays a defect.
+ */
+function loadSets(bytes: Uint8Array, codec: CodecPort): ConeConcurrencySets {
+  const wire = STORED.decoded(codec, bytes);
+  return STORED.built(() => decodeSets(wire));
 }
 
 /** Decodes stored sets, validating by hand. */
@@ -56,7 +71,7 @@ function decodeSets(wire: unknown): ConeConcurrencySets {
   const fields = requireRecord(wire);
   const registers = new Map(requireArray(fields['r']).map((entry) => {
     const [key, set] = requireTuple(entry, 2);
-    return [requireString(key), decodeSet(set, valueMember, valueEviction)];
+    return [requireIdentity(requireString(key), 'register key'), decodeSet(set, valueMember, valueEviction)];
   }));
   return { registers, lifecycle: decodeSet(fields['l'], lifecycleMember, lifecycleMember) };
 }
@@ -168,7 +183,7 @@ function requireRole(value: unknown): ConeLifecycleEvent['role'] {
 }
 
 function corrupt(): ConeRecordError {
-  return new ConeRecordError('Stored cone record has malformed concurrency', { code: 'E_CONE_RECORD_CORRUPT' });
+  return new ConeRecordError(REFUSAL, { code: 'E_CONE_RECORD_CORRUPT' });
 }
 
 function encodeSet<T extends ConeConcurrentMember>(set: ConeConcurrentSet<T>, payload: (member: T) => object | string | number | boolean | null): object {

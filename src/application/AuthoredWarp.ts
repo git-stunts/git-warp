@@ -45,9 +45,10 @@ export default class AuthoredWarp {
    * earlier call has (#1078). If the path cannot open, the call rejects, having published nothing,
    * and that includes an unavailable store. Every granted `execute` or `reconcile` rejects so until
    * an open succeeds, and each one tries the open again. Only the retention store's failure is
-   * typed: it rejects with code `E_WARP_RETENTION_OPEN`, where `refusal` is `policy-mismatch` when
-   * the graph's saved capacity differs, which no retry clears; otherwise a retry can succeed, and
-   * `cause` is the store's failure when it could not answer. A cone store that did not open
+   * typed: it rejects with `RetentionStoreOpenError`, which the package root exports too, and code
+   * `E_WARP_RETENTION_OPEN`. Its `refusal` is `policy-mismatch` when the graph's saved capacity
+   * differs, which no retry clears; otherwise a retry can succeed, and `cause` is the store's
+   * failure when it could not answer. A cone store that did not open
    * rejects with that store's own error, passed through and not classified. Nothing was
    * published in either case, so calling again is safe.
    * A process that dies here leaves no receipt. Once the attempt's record is saved, `attempts`
@@ -111,8 +112,8 @@ export default class AuthoredWarp {
    * that the writer's chain shows is the attempt's own, a settlement conflict cannot be told apart
    * from an altered record: it answers indeterminate with that commit and no races, each time, and
    * keeps the record. It rejects with code `E_WRITE_CORE_MISMATCH`, keeping the record, when such a
-   * record names no commit that the chain verifies: the record is altered or corrupt. Report it; the
-   * sweep does not yet. It rejects with code `E_WRITE_OUTCOME_EVIDENCE_MISMATCH` when custody or the
+   * record names no commit that the chain verifies: the record is altered or corrupt. Report it. A
+   * recovery sweep that meets such a record also warns the logger (#1107). It rejects with code `E_WRITE_OUTCOME_EVIDENCE_MISMATCH` when custody or the
    * writer's chain contradicts a kept final outcome: the outcome ledger entry is altered or corrupt.
    * The write may or may not have published, so treat its outcome as unknown, as for an evicted
    * outcome: do not submit the intent again until a read of the graph shows that its effect is
