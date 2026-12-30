@@ -44,6 +44,7 @@ import { readGitCasErrorCode } from './GitCasErrorCode.ts';
 import GitConeStoreHost from './GitConeStoreHost.ts';
 import GitFastImportTreeScript from './GitFastImportTreeScript.ts';
 import GitFastImportTreeWriter from './GitFastImportTreeWriter.ts';
+import { isObjectFault } from './ObservationObjectFault.ts';
 import { getExitCode, gitDiagnosticText, type GitPlumbing, toGitError } from './gitErrorClassification.ts';
 import type { GitTreeObjectEntry } from './GitTreeObjectEntry.ts';
 import StoredConePart from './StoredConePart.ts';
@@ -157,6 +158,9 @@ export default class GitConeRecordStoreAdapter extends ConeRecordStorePort {
     try {
       await this.#history.compareAndSwapRef(ref, revision, null);
     } catch (error) {
+      if (isObjectFault(error)) {
+        throw new ConeRecordError(`Cone records root ${revision} is a damaged Git object`, { code: 'E_CONE_RECORD_CORRUPT', context: { root: revision } });
+      }
       return await this.#refFailure(ref, revision, error);
     }
     return async () => await this.#releaseReadPin(ref, revision);

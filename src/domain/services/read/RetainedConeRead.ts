@@ -207,7 +207,7 @@ export default class RetainedConeRead {
 async function* dependencyStream(dependencies: readonly ObservationDependency[]) { yield* dependencies; }
 
 function targetOf(request: WarpReadRequest) {
-  const { aperture } = request;
+  const { aperture, selection } = request;
   return {
     projection: request.projection?.toConfig() ?? null, witnessScope: request.witnessScope,
     graph: request.graph, strandId: request.strandId, question: request.question,
@@ -215,6 +215,8 @@ function targetOf(request: WarpReadRequest) {
     aperture: aperture === null ? null : {
       origin: aperture.origin, maxDepth: aperture.maxDepth, direction: aperture.direction.name, labels: aperture.labels.labels,
     },
+    // Only a selection names this, so the evidence of every other question keeps its bytes.
+    ...(selection !== null && { selection: { properties: selection.properties, content: selection.content } }),
   };
 }
 

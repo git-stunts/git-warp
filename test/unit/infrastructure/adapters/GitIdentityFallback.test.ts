@@ -20,8 +20,8 @@ const IDENTITY_ENV_KEYS = [
 ] as const;
 
 /** What plumbing rejects with when Git exits with `code`, or ends without one. */
-function gitFailure(code: number | null): Error {
-  return Object.assign(new Error(`Git command failed with code ${String(code)}`), { details: { code, stderr: '' } });
+function gitFailure(code: number | null, stderr = ''): Error {
+  return Object.assign(new Error(`Git command failed with code ${String(code)}`), { details: { code, stderr } });
 }
 
 function emptyStream(): CollectableStream {
@@ -119,9 +119,10 @@ describe('GitIdentityFallback (#1454)', () => {
 
   it.each<[string, Error]>([
     ['ended without an exit code', gitFailure(null)],
-    ['ended with a fatal exit', gitFailure(128)],
+    ['ended with a fatal exit', gitFailure(128, 'fatal: bad config line 3 in file .git/config\n')],
     ['failed for another reason', new Error('spawn failed')],
-  ])('commits nothing when the Git config read %s (#1645)', async (_name, failure) => {
+  ])('commits nothing when the Git config read %s, and names the read (#1645, #1656)', async (_name, failure) => {
+    const { message } = failure;
     await withoutProcessIdentityEnv(async () => {
       const executeStream = vi.fn(async (_options: GitPlumbingStreamOptions) => await Promise.resolve(emptyStream()));
       const plumbing = attachGitIdentityFallback({
@@ -131,6 +132,7 @@ describe('GitIdentityFallback (#1454)', () => {
       });
 
       await expect(plumbing.executeStream({ args: ['commit-tree', plumbing.emptyTree] })).rejects.toBe(failure);
+      expect(failure.message).toContain(`Could not read the Git identity (git config --get author.name). ${message}`);
       expect(executeStream).not.toHaveBeenCalled();
     });
   });

@@ -4,6 +4,7 @@ import ContinuedCoverage from '../../api/ContinuedCoverage.ts';
 import CompleteCoverage from '../../api/CompleteCoverage.ts';
 import GrantLimitedContinuedCoverage from '../../api/GrantLimitedContinuedCoverage.ts';
 import type OpticEdgeReading from '../../api/OpticEdgeReading.ts';
+import type OpticReading from '../../api/OpticReading.ts';
 import type { OpticExecution } from '../../api/OpticObservation.ts';
 import type OpticReceipt from '../../api/OpticReceipt.ts';
 import PageSizeContinuedCoverage from '../../api/PageSizeContinuedCoverage.ts';
@@ -64,7 +65,7 @@ export default class PageExecution<Position> implements OpticExecution {
     return this.#run.receipt.failed(cause, { records: this.#meter.spent, aggregate: this.#aggregate(), bytes: this.#meter.bytes });
   }
 
-  async *readings(cancelled: () => boolean): AsyncGenerator<OpticEdgeReading | EntityAdmission, OpticReceipt, undefined> {
+  async *readings(cancelled: () => boolean): AsyncGenerator<OpticReading | OpticEdgeReading | EntityAdmission, OpticReceipt, undefined> {
     this.#isCancelled = cancelled;
     const { session, pageSize } = this.#run;
     try {

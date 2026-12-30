@@ -2,7 +2,8 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, it, expect, vi } from 'vitest';
-import { HookInstaller, classifyExistingHook } from '../../../../src/domain/services/HookInstaller.ts';
+import { classifyExistingHook } from '../../../../src/domain/services/HookClassification.ts';
+import { HookInstaller } from '../../../../src/domain/services/HookInstaller.ts';
 
 const VERSION = '7.1.0';
 const REAL_TEMPLATE = readFileSync(
@@ -10,22 +11,23 @@ const REAL_TEMPLATE = readFileSync(
   'utf8',
 );
 
-function makeFs(files = {}) {
+function makeFs(files: Readonly<Record<string, string>> = {}) {
   const store = new Map(Object.entries(files));
   return {
-    readFileSync: vi.fn((p, _enc) => {
+    readFileSync: vi.fn((p) => {
       if (!store.has(p)) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
-      return store.get(p);
+      return Buffer.from(store.get(p) ?? '');
     }),
-    writeFileSync: vi.fn((p, content) => { store.set(p, content); }),
+    writeFileSync: vi.fn((p, content) => { store.set(p, typeof content === 'string' ? content : Buffer.from(content).toString('utf8')); }),
     existsSync: vi.fn((p) => store.has(p) || [...store.keys()].some(k => k.startsWith(p + '/'))),
     mkdirSync: vi.fn(),
     chmodSync: vi.fn(),
+    statSync: vi.fn(() => ({ mode: 0o100755 })),
     _store: store,
   };
 }
 
-function makeInstaller(fsFiles = {}, hooksDir = '/repo/.git/hooks') {
+function makeInstaller(fsFiles = {}, hooksDir = '/repo/.git/hooks', hostHasExecutableBits = true) {
   const fs = makeFs(fsFiles);
   const hookPathPort = {
     resolveHooksDir: vi.fn(async (_repoPath: string) => hooksDir),
@@ -36,6 +38,7 @@ function makeInstaller(fsFiles = {}, hooksDir = '/repo/.git/hooks') {
     version: VERSION,
     templateDir: '/tmpl',
     path,
+    hostHasExecutableBits,
   });
   return { installer, fs, hookPathPort };
 }
@@ -228,6 +231,66 @@ describe('HookInstaller.install', () => {
     const result = await installer.install('/repo', { strategy: 'replace' });
     expect(result.action).toBe('replaced');
     expect(result.backupPath).toBeUndefined();
+  });
+
+  const FOREIGN = '#!/bin/sh\necho "team"\n';
+  it.each([
+    ['install', 'foreign', FOREIGN],
+    ['install', 'ours', `${FOREIGN}\n${STAMPED}`],
+    ['upgrade', 'foreign', FOREIGN],
+  ] as const)("the strategy '%s' refuses to overwrite a hook that is %s (#1656)", async (strategy, existing, content) => {
+    const hookPath = '/repo/.git/hooks/post-merge';
+    const { installer, fs } = makeInstaller({ '/tmpl/post-merge.sh': TEMPLATE, [hookPath]: content });
+
+    await expect(installer.install('/repo', { strategy }))
+      .rejects.toMatchObject({ code: 'E_HOOK_WOULD_BE_LOST', context: { hookPath, strategy, existing } });
+    expect(readStoredString(fs, hookPath)).toBe(content);
+  });
+
+  it.each(['install', 'upgrade', 'append', 'replace'] as const)(
+    "the strategy '%s' refuses a hook that it cannot read (#1656)", async (strategy) => {
+      const hookPath = '/repo/.git/hooks/post-merge';
+      const { installer, fs } = makeInstaller({ '/tmpl/post-merge.sh': TEMPLATE, [hookPath]: FOREIGN });
+      fs.readFileSync.mockImplementation((file) => {
+        if (file === hookPath) { throw Object.assign(new Error('EACCES'), { code: 'EACCES' }); }
+        return Buffer.from(TEMPLATE);
+      });
+
+      await expect(installer.install('/repo', { strategy }))
+        .rejects.toMatchObject({ code: 'E_HOOK_WOULD_BE_LOST', context: { existing: 'unreadable' } });
+      expect(fs.writeFileSync).not.toHaveBeenCalled();
+    },
+  );
+
+  const OLD_PART = STAMPED.replaceAll(VERSION, '7.0.0');
+  it.each([
+    ['append', 'a team hook', FOREIGN, 'E_HOOK_NOT_EXECUTABLE', 'appended'],
+    ['upgrade', 'a team hook with an old part', `${FOREIGN}${OLD_PART}`, 'E_HOOK_NOT_EXECUTABLE', 'upgraded'],
+    ['upgrade', 'the current git-warp hook', STAMPED, 'upgraded', 'unchanged'],
+    ['replace', 'the current git-warp hook', STAMPED, 'replaced', 'unchanged'],
+    ['replace', 'a team hook', FOREIGN, 'replaced', 'replaced'],
+  ] as const)('%s on %s with no executable bit, on both kinds of host', async (strategy, _name, content, withBits, withoutBits) => {
+    const hookPath = '/repo/.git/hooks/post-merge';
+    for (const [hostHasExecutableBits, expected] of [[true, withBits], [false, withoutBits]] as const) {
+      const { installer, fs } = makeInstaller({ '/tmpl/post-merge.sh': TEMPLATE, [hookPath]: content }, undefined, hostHasExecutableBits);
+      fs.statSync.mockReturnValue({ mode: 0o100666 });
+
+      const outcome = await installer.install('/repo', { strategy }).then(({ action }) => action, (error) => error.code);
+
+      expect(outcome).toBe(expected);
+      if (!hostHasExecutableBits) { expect(fs.chmodSync).not.toHaveBeenCalledWith(hookPath, expect.anything()); }
+    }
+  });
+
+  it('gives a read-only hook its mode back when the write fails', async () => {
+    const hookPath = '/repo/.git/hooks/post-merge';
+    const { installer, fs } = makeInstaller({ '/tmpl/post-merge.sh': TEMPLATE, [hookPath]: FOREIGN });
+    fs.statSync.mockReturnValue({ mode: 0o100555 });
+    const failure = Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' });
+    fs.writeFileSync.mockImplementation(() => { throw failure; });
+
+    await expect(installer.install('/repo', { strategy: 'append' })).rejects.toBe(failure);
+    expect(fs.chmodSync.mock.calls).toEqual([[hookPath, 0o755], [hookPath, 0o555]]);
   });
 
   it('throws on unsupported strategy', async () => {

@@ -122,10 +122,13 @@ export class LWWRegister<T> {
   }
 
   /**
-   * Creates a cleared LWW register tombstone with the given EventId.
+   * Creates a cleared LWW register tombstone with the given EventId. `previous`
+   * is the previous-version link of the clear; omit it for a clear without one.
    */
-  static clear<V = null>(eventId: EventId | LegacyEventId): LWWRegister<V | null> {
-    return new LWWRegister<V | null>(eventId, null, true);
+  static clear<V = null>(eventId: EventId | LegacyEventId, previous?: readonly EventId[]): LWWRegister<V | null> {
+    const register = new LWWRegister<V | null>(eventId, null, true);
+    register.#previous = optionalPreviousEvents(previous);
+    return register;
   }
 
   /**

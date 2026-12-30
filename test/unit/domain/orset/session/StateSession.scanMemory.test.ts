@@ -185,6 +185,16 @@ describe('a settle that does not run to its end (#1655)', () => {
     expect(await (await open(store, prepared.roots)).nodeContains('node:0')).toBe(false);
   });
 
+  it('walks no leaf of an empty trie', async () => {
+    const cursor = new TrieCursor({ rootOid: null, store: new InMemoryTrieStore(), geometry: GEOMETRY, codec: cborCodec });
+    const walked: object[] = [];
+
+    for await (const state of cursor.drainElementStates()) { walked.push(state); }
+    for await (const emptied of cursor.tombstoneLeaves(dots(SMALL))) { walked.push(emptied); }
+
+    expect(walked).toEqual([]);
+  });
+
   it('refuses a walk whose trie is replaced by another between two steps', async () => {
     const { store, roots } = await liveNodes(SMALL);
     const single = await open(store, null);

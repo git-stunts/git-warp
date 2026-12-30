@@ -2,6 +2,7 @@ import {
   getExitCode,
   toGitError,
   type CollectableStream,
+  type GitError,
   type GitPlumbing,
   type GitPlumbingStreamOptions,
 } from './gitErrorClassification.ts';
@@ -131,9 +132,20 @@ async function readGitConfigValue(
   try {
     return (await execute({ args: ['config', '--get', key] })).trim();
   } catch (error) {
-    if (getExitCode(toGitError(error)) === KEY_NOT_SET) {
+    const failure = toGitError(error);
+    if (getExitCode(failure) === KEY_NOT_SET) {
       return null;
     }
-    throw error;
+    throw nameIdentityRead(failure, key);
   }
+}
+
+/**
+ * Says in the message which read failed and what Git printed, such as the file and the line to repair (#1656).
+ * It is the same error, so its class, code and details stay.
+ */
+function nameIdentityRead<T extends GitError>(failure: T, key: string): T {
+  const printed = failure.details?.stderr?.trim() ?? '';
+  const reason = printed === '' ? failure.message : `${failure.message}: ${printed}`;
+  return Object.assign(failure, { message: `Could not read the Git identity (git config --get ${key}). ${reason}` });
 }

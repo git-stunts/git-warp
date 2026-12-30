@@ -282,7 +282,7 @@ function readPreviousEvent(entry: DecodedRecord[string], opType: string): EventI
 }
 
 /**
- * The previous-version link of a decoded property set (#1334). A record
+ * The previous-version link of a decoded property set or clear (#1334). A record
  * without the field is an old patch: the link stays absent, and it is never
  * read as an empty one. Any value but an array of event records is refused.
  */
@@ -317,6 +317,7 @@ function normalizeDecodedPropertyClear(record: DecodedRecord): OpLike { // nosem
     type: 'PropertyClear',
     ...(node !== undefined ? { node } : {}),
     ...(key !== undefined ? { key } : {}),
+    ...readPreviousEvents(record, 'PropertyClear'),
   };
 }
 
