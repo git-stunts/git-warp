@@ -30,6 +30,25 @@ describe('gitErrorClassification', () => {
     expect(getExitCode(new PersistenceError('x', 'E_MISSING_OBJECT'))).toBeUndefined();
   });
 
+  it.each<[string, GitErrorDetails]>([
+    ['a deadline', { code: 1, timedOut: true }],
+    ['a deadline after a fatal exit', { code: 128, timedOut: true }],
+    ['a signal or a failed start', { code: null }],
+  ])('reads no exit code from a process that ended by %s, and never runs its command again (#1041)', (_name, details) => {
+    const error = Object.assign(gitError('Git command timed out', { ...details, stderr: 'fork: Resource temporarily unavailable' }), { exitCode: 1 });
+
+    expect(getExitCode(error)).toBeUndefined();
+    expect(DEFAULT_RETRY_OPTIONS.shouldRetry?.(error)).toBe(false);
+    expect(wrapGitError(gitError('x', { ...details, stderr: 'missing object, ref not found, permission denied' }))).not.toBeInstanceOf(PersistenceError);
+  });
+
+  it('keeps the exit code and the retry of a process that Git ended itself', () => {
+    const error = gitError('failed', { code: 1, timedOut: false, stderr: 'Resource temporarily unavailable' });
+
+    expect(getExitCode(error)).toBe(1);
+    expect(DEFAULT_RETRY_OPTIONS.shouldRetry?.(error)).toBe(true);
+  });
+
   it('builds diagnostic text from stderr and stdout only', () => {
     expect(gitDiagnosticText(gitError('Git command failed', { stderr: 'Bad Object', stdout: 'Out' }))).toBe('bad object out');
     expect(gitDiagnosticText(gitError('Git command failed'))).toBe('');

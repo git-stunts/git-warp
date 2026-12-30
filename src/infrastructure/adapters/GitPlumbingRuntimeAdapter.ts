@@ -2,6 +2,7 @@ import GitPlumbingRuntime from '@git-stunts/plumbing';
 import AdapterValidationError from '../../domain/errors/AdapterValidationError.ts';
 import type { GitPlumbing } from './gitErrorClassification.ts';
 import { attachGitIdentityFallback } from './GitIdentityFallback.ts';
+import { attachOwnExitCodes } from './GitOwnExitCode.ts';
 
 type GitPlumbingRuntimeFactory = {
   readonly createDefault: (options: { readonly cwd: string }) => unknown;
@@ -18,7 +19,7 @@ export async function openDefaultGitPlumbing(cwd: string): Promise<GitPlumbing> 
       '@git-stunts/plumbing returned an incompatible runtime',
     );
   }
-  return attachGitIdentityFallback(plumbing);
+  return attachGitIdentityFallback(attachOwnExitCodes(plumbing));
 }
 
 async function createPlumbing(factory: GitPlumbingRuntimeFactory, cwd: string): Promise<unknown> {
