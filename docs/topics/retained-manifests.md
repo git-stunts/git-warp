@@ -313,19 +313,22 @@ A read of one key opens the directory, probes one block for each marked position
 
 _Table 9g. Read cost of a presence selection. The work before the owner records follows the marked positions, not the number of nodes._
 
-**Refusals.** The fold checks only the presence blocks that its patch moves. The prior record of the changed element proves which of those blocks exist, and at which positions the shared directory has a mark. The fold refuses with `E_CONE_RECORD_CORRUPT` in these cases:
+**Refusals.** The fold checks only the presence blocks that its patch moves. The proof comes from the node and edge records that the fold reads for the elements that the patch names, as they were before the patch. An element that had a register and an add-dot proves that the shared directory of its OR-Set exists, that the directory marks the position of the add-dot, and that each block of its registers exists there. The fold reads no other record for this proof. The fold refuses with `E_CONE_RECORD_CORRUPT` in these cases:
 
-- A block that the element's prior record proves has no record, also when the shared directory is lost with it.
-- The patch makes the first record of a block, and the shared directory has no mark at a position that a stored block of the patch or the element's prior record proves. So the first `score` of an element that already shows `title` does not replace a lost directory with a new one.
+- A moved block that one of those records proves has no record, also when the shared directory is lost with it.
+- The patch makes the first record of a block, both roots of the shared directory are absent, and one of those records proves that the directory exists. So the first `score` of an element that already shows `title`, or a new add-dot of it in another block, does not replace a lost directory with a new one.
+- The patch makes the first record of a block, and the shared directory has no mark at the position of a moved block that is stored or that one of those records proves.
 - The fold clears a member that its dot page does not claim, or another owner of a cleared shared dot has no record.
 
 A mark without a block of the same key is legal and not a refusal.
 
-The fold does not find these losses:
+**Limit.** The fold does not find a loss that those records cannot prove, or that is outside the blocks that the patch moves:
 
-- A lost block or directory that the patch does not need, for example when a patch only gives a shown key another value.
-- A lost mark or directory when the patch makes no first record, because the fold then does not open the directory.
-- A lost block or directory when the only change is the first register of an element that held none. The fold has no evidence that the block or the mark existed, so it takes them for a first write.
+- No element of the patch had a register and an add-dot at the damaged place. The fold takes the lost block, mark or directory for a first write. For example, `a` shows `title`, the shared directory is lost, and a patch gives `bare`, a node without a register, its first `score`. The fold writes a new directory that marks only the block of `bare`. If `a` is in another block, a read of `title` then omits `a` and reports no error.
+- The patch makes no first record. The fold then does not open the directory, so it does not see a lost directory or mark.
+- The patch moves no block at the damaged place, for example when it only gives a shown key another value, or when it adds `a` again in one block and the mark of another block is lost.
+
+A check of the whole presence plane against the element records belongs to repair, not to the fold. git-warp has no such check today. The recovery is the one for `E_CONE_RECORD_CORRUPT` in the [operations guide](../operations/README.md#when-execute-rejects): a rebuild of the lane head from the writer chains makes the plane again.
 
 ### Consistency checks
 

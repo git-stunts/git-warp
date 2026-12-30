@@ -15,12 +15,15 @@ import ConeSelectionTree, {
 export type { ConeSelectionDirectoryRecord } from './ConeSelectionTree.ts';
 
 /**
- * What one fold does to one selection block. `mark` is `proven` when the
- * records before the patch prove that the directory already marked the
- * block's position, whether or not this index has a record there.
+ * What the records before a patch prove about the directory of a block:
+ * `mark`, that it marks the block's position, whether or not this index has
+ * a record there; `roots`, only that it exists; or `none`.
  */
+export type ConeDirectoryProof = 'mark' | 'roots' | 'none';
+
+/** What one fold does to one selection block. */
 export type ConeSelectionBlockChange = {
-  readonly mark: 'proven' | 'unproven';
+  readonly proof: ConeDirectoryProof;
   readonly empty: OrdinalBitmapBlock;
   readonly before: OrdinalBitmapBlock | null;
   readonly after: OrdinalBitmapBlock | null;
@@ -90,6 +93,9 @@ async function update(source: SelectionRecordSource, group: DirectoryGroup, layo
   const hash = SelectionDirectoryAddress.root(group, layout, 'hash');
   const ordinal = SelectionDirectoryAddress.root(group, layout, 'ordinal');
   const { hashRoot, ordinalRoot } = await readRoots(source, hash, ordinal);
+  if (hashRoot === null) {
+    requireNoProof(group, hash);
+  }
   const registered: SelectionDirectoryEntry[] = [];
   const records = await tree.update(hash, hashRoot, group.changes.map((change) => ({
     chunk: change.empty.chunk,
@@ -101,19 +107,27 @@ async function update(source: SelectionRecordSource, group: DirectoryGroup, layo
       return markBlock(current, change);
     },
   })));
-  if (registered.length > 0) {
-    const ordered = await tree.update(ordinal, ordinalRoot, registered.map((entry) => ({
-      chunk: entry.chunk,
-      apply: (current: SelectionDirectoryEntry | null) => {
-        if (current !== null) {
-          throw corrupt('Ordered selection directory already lists a newly registered chunk', { chunk: entry.chunk.toString() });
-        }
-        return entry;
-      },
-    })));
-    return records.concat(ordered);
+  return registered.length === 0 ? records : records.concat(await tree.update(ordinal, ordinalRoot, registered.map(registration)));
+}
+
+/** Lists a chunk, new to the hash directory, in the ordered one. */
+function registration(entry: SelectionDirectoryEntry): { readonly chunk: SelectionDirectoryEntry['chunk']; readonly apply: (current: SelectionDirectoryEntry | null) => SelectionDirectoryEntry } {
+  return {
+    chunk: entry.chunk,
+    apply: (current) => {
+      if (current !== null) {
+        throw corrupt('Ordered selection directory already lists a newly registered chunk', { chunk: entry.chunk.toString() });
+      }
+      return entry;
+    },
+  };
+}
+
+/** A directory without roots is new, unless a record before the patch proves that it existed. */
+function requireNoProof({ changes }: DirectoryGroup, { directory }: SelectionDirectoryAddress): void {
+  if (changes.some(({ proof }) => proof !== 'none')) {
+    throw corrupt('Selection directory is lost: an element record of the patch proves that it exists', { directory });
   }
-  return records;
 }
 
 async function collect(source: SelectionRecordSource, node: ConeSelectionDirectoryRecord, read: DirectoryRead): Promise<void> {
@@ -143,7 +157,7 @@ function movesDirectory(change: WritingChange): boolean {
 }
 
 /** True when the directory must already mark the position of the change. */
-const needsMark = (change: ConeSelectionBlockChange): boolean => change.before !== null || change.mark === 'proven';
+const needsMark = (change: ConeSelectionBlockChange): boolean => change.before !== null || change.proof === 'mark';
 
 /**
  * The changes of one directory that its update applies. A shared presence
@@ -183,10 +197,10 @@ function groups(changes: readonly ConeSelectionBlockChange[]): DirectoryGroup[] 
  *
  * In a presence directory a mark can come from another key, so an absent
  * record at a marked position is no evidence of a loss; the presence indexer
- * proves a loss from the element's prior record. That record also proves the
- * mark of each position where the element had a register and an add-dot. A
- * mark is never cleared, so a proven position without its mark, or without
- * an entry for its chunk, is a lost directory.
+ * proves a loss from the prior records of the patch's elements. Those records
+ * also prove the mark of each position where such an element had a register
+ * and an add-dot. A mark is never cleared, so a proven position without its
+ * mark, or without an entry for its chunk, is a damaged directory.
  */
 function requireConsistent(listed: SelectionDirectoryEntry | null, change: ConeSelectionBlockChange): SelectionDirectoryEntry {
   if (listed === null) {
@@ -201,7 +215,7 @@ function firstEntry(change: ConeSelectionBlockChange): SelectionDirectoryEntry {
     throw corrupt('Selection block exists but the directory does not list its chunk', { chunk: chunk.toString(), block });
   }
   if (needsMark(change)) {
-    throw corrupt('Presence directory does not list a chunk that the element record proves', { chunk: chunk.toString(), block });
+    throw corrupt('Presence directory does not list a chunk that an element record proves', { chunk: chunk.toString(), block });
   }
   return new SelectionDirectoryEntry({ chunk, liveBlocks: 0n });
 }
@@ -219,7 +233,7 @@ function requireStored(listed: SelectionDirectoryEntry, change: ConeSelectionBlo
 function requireMarked(listed: SelectionDirectoryEntry, change: ConeSelectionBlockChange): SelectionDirectoryEntry {
   const { chunk, block } = change.empty;
   if (needsMark(change) && !listed.hasLiveBlock(block)) {
-    throw corrupt('Presence directory does not mark a position that a stored block or the element record proves', { chunk: chunk.toString(), block });
+    throw corrupt('Presence directory does not mark a position that a stored block or an element record proves', { chunk: chunk.toString(), block });
   }
   return listed;
 }
