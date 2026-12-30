@@ -13,6 +13,7 @@ import { chunkOf, directoryRoots, referenceDirectoryWrites } from '../../helpers
 import type OrdinalChunk from '../../../src/domain/retained/OrdinalChunk.ts';
 import SelectionIndex from '../../../src/domain/retained/SelectionIndex.ts';
 import ConeReader from '../../../src/domain/services/cone/ConeReader.ts';
+import ConeWriteBasis from '../../../src/domain/services/cone/ConeWriteBasis.ts';
 import ConeNodeRecord from '../../../src/domain/services/cone/ConeNodeRecord.ts';
 import EdgeAdd from '../../../src/domain/types/ops/EdgeAdd.ts';
 import NodeAdd from '../../../src/domain/types/ops/NodeAdd.ts';
@@ -261,13 +262,22 @@ describe('selection cost workloads (#816 ledger)', () => {
     expect(linked.sha).toBe(first.sha);
     expect(linked.patch.ops[0]).toMatchObject({ value: 0, previous: [] });
 
-    const rewrites = (values: readonly number[]) => (): PatchEntry[] => {
-      const minted = new PatchMint();
-      return [minted.patch('a', [new NodeAdd('x', minted.dot('a'))]), ...values.map((value) => minted.patch('a', [new NodePropSet('x', 'k', value)]))];
-    };
-    const once = await measureWorkload(new SelectionWorkload({ name: 'once', role: 'representative', window: 1, patches: rewrites([1]) }), still);
-    const twice = await measureWorkload(new SelectionWorkload({ name: 'twice', role: 'representative', window: 1, patches: rewrites([1, 2]) }), still);
-    expect(twice.total - once.total).toBeGreaterThan('0'.repeat(40).length);
+    const rewrite = new SelectionWorkload({
+      name: 'rewrite', role: 'representative', window: 1,
+      patches: () => {
+        const minted = new PatchMint();
+        return [minted.patch('a', [new NodeAdd('x', minted.dot('a'))]), ...[1, 2].map((value) => minted.patch('a', [new NodePropSet('x', 'k', value)]))];
+      },
+    });
+    const withLink = await measureWorkload(rewrite, still);
+    const unlinked = vi.spyOn(ConeWriteBasis.prototype, 'nodePropertyPrevious').mockReturnValue(undefined);
+    try {
+      const withoutLink = await measureWorkload(rewrite, still);
+      expect(unlinked).toHaveBeenCalled();
+      expect(withLink.total - withoutLink.total).toBeGreaterThan('0'.repeat(40).length);
+    } finally {
+      unlinked.mockRestore();
+    }
   });
 
   it('measures only the last window of writes, the same bytes on every run', async () => {
