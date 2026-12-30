@@ -68,9 +68,9 @@ export interface StateProjection {
  * Serializes state to canonical CBOR bytes.
  * Only includes VISIBLE projection with stable ordering.
  */
-export function serializeState(state: WarpState, { codec }: { codec?: CodecPort } = {}): Uint8Array {
+export function serializeState(state: WarpState, options: { codec: CodecPort }): Uint8Array {
   const projection = projectState(state);
-  return requireCodec(codec, 'serializeState').encode(projection);
+  return requireCodec(options?.codec, 'serializeState').encode(projection);
 }
 
 /**
@@ -106,16 +106,16 @@ export function projectState(state: WarpState): StateProjection {
 }
 
 interface StateHashOptions {
-  crypto?: CryptoPort;
-  codec?: CodecPort;
+  crypto: CryptoPort;
+  codec: CodecPort;
 }
 
 /**
  * Computes SHA-256 hash of canonical state bytes.
  */
-export async function computeStateHash(state: WarpState, { crypto, codec }: StateHashOptions = {}): Promise<string> {
-  const c = requireCrypto(crypto, 'computeStateHash');
-  const serialized = serializeState(state, { codec: requireCodec(codec, 'computeStateHash') });
+export async function computeStateHash(state: WarpState, options: StateHashOptions): Promise<string> {
+  const c = requireCrypto(options?.crypto, 'computeStateHash');
+  const serialized = serializeState(state, { codec: requireCodec(options?.codec, 'computeStateHash') });
   return await c.hash('sha256', serialized);
 }
 
@@ -123,8 +123,8 @@ export async function computeStateHash(state: WarpState, { crypto, codec }: Stat
  * Deserializes state from CBOR bytes.
  * Note: This reconstructs the visible projection only.
  */
-export function deserializeState(buffer: Uint8Array, { codec }: { codec?: CodecPort } = {}): StateProjection {
-  const c = requireCodec(codec, 'deserializeState');
+export function deserializeState(buffer: Uint8Array, options: { codec: CodecPort }): StateProjection {
+  const c = requireCodec(options?.codec, 'deserializeState');
   return c.decode(buffer);
 }
 

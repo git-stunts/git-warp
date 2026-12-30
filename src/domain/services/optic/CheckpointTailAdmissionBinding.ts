@@ -1,6 +1,5 @@
 import WarpError from '../../errors/WarpError.ts';
 import ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
-import ReferenceAdmissionStep from '../ReferenceAdmissionStep.ts';
 import SavedOwnedReferenceMark from '../SavedOwnedReferenceMark.ts';
 import type CheckpointTailOpticSource from './CheckpointTailOpticSource.ts';
 
@@ -26,9 +25,6 @@ const ALREADY_BOUND = Object.freeze({ field: 'admission', reason: 'already-bound
  * production gate and ignore a stricter policy when #821 opens that gate, and
  * a built source cannot be widened by a later bind. The binding is by
  * identity, so a proxy or a copy of a bound source is unbound.
- *
- * The tail patches and the basis mark pass the admission step under the
- * bound policy (#1313); the step never receives an absent policy here.
  */
 export default class CheckpointTailAdmissionBinding {
   static readonly #bindings = new WeakMap<CheckpointTailOpticSource, ReferenceAdmissionPolicy>();
@@ -62,18 +58,11 @@ export default class CheckpointTailAdmissionBinding {
   }
 
   /**
-   * The admission step that the tail patches and the basis mark of `source`
-   * pass, under its bound admission (#1313). An unbound source is refused.
-   */
-  static stepOf(source: CheckpointTailOpticSource): ReferenceAdmissionStep {
-    return ReferenceAdmissionStep.under(CheckpointTailAdmissionBinding.of(source));
-  }
-
-  /**
    * Refuses the checkpoint basis that `source` is about to admit when it was
    * marked at creation as holding owned graph reference facts and the bound
-   * admission is closed (#1310). It reads only the mark, never the checkpoint
-   * state. A look-alike mark is refused, so a basis cannot skip the check.
+   * admission is closed (#1310). An unbound source is refused for any mark
+   * (#1324), so no basis is read without a policy. It reads only the mark,
+   * never the checkpoint state. A look-alike mark is refused, so a basis cannot skip the check.
    * #814 deletes the mark with the legacy checkpoint-tail readers.
    */
   static requireAdmittedMark(source: CheckpointTailOpticSource, checkpointSha: string, mark: SavedOwnedReferenceMark): void {
@@ -84,10 +73,11 @@ export default class CheckpointTailAdmissionBinding {
         { context: { field: 'ownedReferences' } },
       );
     }
+    const admission = CheckpointTailAdmissionBinding.of(source);
     if (!mark.holdsOwnedFacts) {
       return;
     }
-    const refusal = CheckpointTailAdmissionBinding.stepOf(source).refusedMark(`checkpoint ${checkpointSha}`);
+    const refusal = admission.markObstruction(`checkpoint ${checkpointSha}`);
     if (refusal !== null) {
       throw refusal.toError();
     }

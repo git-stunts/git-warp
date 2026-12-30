@@ -12,5 +12,7 @@ describe('WriteHistoryCorruptError (#1111)', () => {
     expect(error).toBeInstanceOf(WarpError);
     expect(error).toMatchObject({ name: 'WriteHistoryCorruptError', code: 'E_WRITE_HISTORY_CORRUPT', context: { code: 'E_SYNC_PATCH_HISTORY' } });
     expect(error.cause).toBe(cause);
+    // Both the basis open and the premise read reject with this class, so the message names neither step.
+    expect(error.message).toBe('A write met corrupt patch history: patch history is broken');
   });
 });

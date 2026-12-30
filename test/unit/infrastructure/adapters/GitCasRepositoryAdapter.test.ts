@@ -231,6 +231,7 @@ describe('GitCasRepositoryAdapter', () => {
     // 1. Direct worldline refs (cone/head and cone/derivations/*) succeed.
     refTargets.mockResolvedValueOnce(new Map([[buildConeHeadRef('events'), revHead]]));
     expect(await coneServices.historicalBasis.fromRevision(revHead)).toBe(storedHead);
+    expect(refTargets).toHaveBeenLastCalledWith('refs/warp/events/cone/');
 
     refTargets.mockResolvedValueOnce(new Map([[buildConeDerivationRef('events', 'drv-1'), revDerivation]]));
     expect(await coneServices.historicalBasis.fromRevision(revDerivation)).toBe(storedDerivation);

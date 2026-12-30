@@ -2,8 +2,9 @@ import type LoggerPort from '../../../ports/LoggerPort.ts';
 import type RetainedWriteCoreMismatchError from '../../errors/RetainedWriteCoreMismatchError.ts';
 import { buildWriteAttemptRef } from '../../utils/WriteAttemptRefLayout.ts';
 
-const UNSUPPORTED = 'The recovery sweep skipped write-attempt refs in a layout this build does not read. Only for a retired layout (version 1), delete each ref with `git update-ref -d <ref>`; that abandons the answer of its attempt. Keep a ref that a newer git-warp wrote, and finish its attempt with that build';
-const MISMATCHED = 'The recovery sweep met write-attempt records that do not match the receipt core custody retained for them. They are altered or corrupt: keep their refs and report this';
+const PAGE_COUNT = '`count` covers only the refs that this sweep read; the clone can hold more';
+const UNSUPPORTED = `The recovery sweep skipped write-attempt refs in a layout this build does not read. Only for a retired layout (version 1), delete each ref with \`git update-ref -d <ref>\`; that abandons the answer of its attempt. Keep a ref that a newer git-warp wrote, and finish its attempt with that build. ${PAGE_COUNT}`;
+const MISMATCHED = `The recovery sweep met write-attempt records that do not match the receipt core custody retained for them. They are altered or corrupt: keep their refs and report this. ${PAGE_COUNT}`;
 
 /**
  * Tells the logger what a recovery sweep can only leave as it is (#1107): refs in a layout this

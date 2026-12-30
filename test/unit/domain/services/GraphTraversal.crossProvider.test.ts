@@ -129,6 +129,19 @@ describe('Cross-provider equivalence', () => {
     });
   });
 
+  describe('isReachable: present and absent starts', () => {
+    forEachProvider(F3_DIAMOND_EQUAL_PATHS, async (/** @type {*} */ engine) => {
+      const reach = async (start: string, goal: string): Promise<boolean> =>
+        (await engine.isReachable({ start, goal })).reachable;
+
+      expect(await reach('A', 'A')).toBe(true);
+      expect(await reach('A', 'D')).toBe(true);
+      expect(await reach('D', 'A')).toBe(false);
+      expect(await reach('ghost', 'A')).toBe(false);
+      expect(await reach('ghost', 'ghost')).toBe(false);
+    });
+  });
+
   describe('transitiveReduction: F16', () => {
     forEachProvider(F16_TRANSITIVE_REDUCTION, async (/** @type {*} */ engine) => {
       const { edges, removed } = await engine.transitiveReduction({ start: 'A' });

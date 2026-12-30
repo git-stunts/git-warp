@@ -19,6 +19,7 @@ import { validateWriterId, buildWriterRef } from '../utils/RefLayout.ts';
 import { PatchSession } from './PatchSession.ts';
 import { PatchBuilder } from '../services/PatchBuilder.ts';
 import openDotMint from '../services/openDotMint.ts';
+import readWriterTip from '../services/readWriterTip.ts';
 import type DotMint from '../crdt/DotMint.ts';
 import { requireCommitMessageCodec } from '../services/codec/CommitMessageCodecRequirement.ts';
 import WriterError from '../errors/WriterError.ts';
@@ -133,7 +134,7 @@ export class Writer {
    */
   async head(): Promise<string | null> {
     const writerRef = buildWriterRef(this._graphName, this._writerId);
-    return await this._persistence.readRef(writerRef);
+    return await readWriterTip(this._persistence, writerRef);
   }
 
   /**
@@ -147,7 +148,7 @@ export class Writer {
     const graphName = this._graphName;
     const writerId = this._writerId;
     const writerRef = buildWriterRef(graphName, writerId);
-    const expectedOldHead = await persistence.readRef(writerRef);
+    const expectedOldHead = await readWriterTip(persistence, writerRef);
     const lamport = await this._resolveNextLamport(expectedOldHead);
 
     const dotMint = await openDotMint({
@@ -187,8 +188,8 @@ export class Writer {
   /**
    * Reads the previous commit's Lamport timestamp and returns the next value.
    */
-  private async _resolveNextLamport(headSha: string | null | undefined): Promise<number> {
-    if (headSha === null || headSha === undefined) {
+  private async _resolveNextLamport(headSha: string | null): Promise<number> {
+    if (headSha === null) {
       return 1;
     }
     const commitMessage = await this._persistence.showNode(headSha);

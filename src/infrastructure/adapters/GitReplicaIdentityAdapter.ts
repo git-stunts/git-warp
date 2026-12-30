@@ -381,6 +381,9 @@ async function assertStreamSucceeded(stream: CollectableStream): Promise<void> {
     return;
   }
   const exit = await stream.finished;
+  if (exit.code === null) {
+    throw storageError('Git rev-parse ended without an exit code');
+  }
   if ((exit.code ?? 0) !== 0) {
     throw storageError(`Git rev-parse exited with status ${String(exit.code)}`);
   }

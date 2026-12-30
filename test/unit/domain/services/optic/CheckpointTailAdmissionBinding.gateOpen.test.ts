@@ -48,6 +48,8 @@ class TailSource extends CheckpointTailOpticSource {
   readonly _codec: CodecPort = defaultCodec;
   readonly _checkpointStore = new InMemoryCheckpointStore();
   readonly _indexStore = new MockIndexStorage();
+  /** The tail scan does not read the checkpoint. */
+  readonly _readCheckpointSha = vi.fn<() => Promise<string | null>>().mockResolvedValue(null);
   readonly #tail: readonly CheckpointTailPatchEntry[];
 
   constructor(tail: readonly CheckpointTailPatchEntry[]) {
@@ -57,10 +59,6 @@ class TailSource extends CheckpointTailOpticSource {
 
   discoverWriters(): Promise<string[]> {
     return Promise.resolve(['mallory']);
-  }
-
-  _readCheckpointSha(): Promise<string | null> {
-    return Promise.resolve(null);
   }
 
   _loadPatchChainFromSha(): Promise<CheckpointTailPatchEntry[]> {

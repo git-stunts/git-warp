@@ -22,8 +22,7 @@ import nullLogger from '../../utils/nullLogger.ts';
 import type ConeRecordStorePort from '../../../ports/ConeRecordStorePort.ts';
 import type LoggerPort from '../../../ports/LoggerPort.ts';
 import type WarpAccessPort from '../../../ports/WarpAccessPort.ts';
-import type ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
-import ReferenceAdmissionStep from '../ReferenceAdmissionStep.ts';
+import ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
 import SelectionDirectoryLayout from '../../retained/SelectionDirectoryLayout.ts';
 import type ConeBasis from '../cone/ConeBasis.ts';
 import ConeOwnedReferenceObstruction from '../cone/ConeOwnedReferenceObstruction.ts';
@@ -91,7 +90,7 @@ export default class HistoricalConeReadExecutor {
   readonly #reader: ConeReader;
   readonly #access: Pick<WarpAccessPort, 'authorizeRead'>;
   readonly #resolver: HistoricalBasisResolver;
-  readonly #admission: ReferenceAdmissionStep;
+  readonly #admission: ReferenceAdmissionPolicy;
   readonly #createId: CreateOpaqueId | undefined;
   readonly #openContent: ((request: WarpReadRequest, handle: string) => ReturnType<OpenCapturedContent>) | undefined;
   readonly #logger: LoggerPort;
@@ -104,7 +103,7 @@ export default class HistoricalConeReadExecutor {
     this.#reader = new ConeReader(options.store, this.#directory);
     this.#access = options.access;
     this.#resolver = options.resolver;
-    this.#admission = ReferenceAdmissionStep.under(options.admission);
+    this.#admission = options.admission ?? ReferenceAdmissionPolicy.CURRENT;
     this.#createId = options.createId;
     this.#openContent = options.openContent;
     this.#logger = options.logger ?? nullLogger;
@@ -210,10 +209,7 @@ export default class HistoricalConeReadExecutor {
   }
 
   #ownedReferencesAdmitted(stored: StoredConeBasis): boolean {
-    if (!stored.basis.ownedReferences.holdsOwnedFacts) {
-      return true;
-    }
-    return this.#admission.refusedMark(`historical cone basis ${stored.revision}`) === null;
+    return this.#admission.storedBasisObstruction(stored.basis.ownedReferences, `historical cone basis ${stored.revision}`) === null;
   }
 
   async #grantPage(
@@ -281,10 +277,7 @@ export default class HistoricalConeReadExecutor {
   }
 
   #admitOwnedReferences(stored: StoredConeBasis, request: WarpReadRequest, receipt: ObservationReceipts): ConeBasis | OpticReceipt {
-    if (!stored.basis.ownedReferences.holdsOwnedFacts) {
-      return stored.basis;
-    }
-    const refusal = this.#admission.refusedMark(`historical cone basis ${stored.revision}`);
+    const refusal = this.#admission.storedBasisObstruction(stored.basis.ownedReferences, `historical cone basis ${stored.revision}`);
     if (refusal === null) {
       return stored.basis;
     }

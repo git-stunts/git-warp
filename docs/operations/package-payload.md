@@ -53,6 +53,8 @@ Composing `Warp` from the package root brought the cone engine and observation c
 
 The Optic read slice (#1052) measured 1,278 entries, 732,095 compressed bytes and 3,335,352 unpacked bytes, over two ceilings. The ceilings are local regression alarms chosen by this repository, not npm or JSR limits, and file count has little effect on install cost. [#1193](https://github.com/git-stunts/git-warp/issues/1193) raised them to 1,000,000 compressed bytes, 4,500,000 unpacked bytes and 1,750 entries so normal feature growth stops failing the gate. They still catch an accidental bulk inclusion, such as tests, fixtures or withheld documentation, which would add hundreds of files or megabytes. [#1194](https://github.com/git-stunts/git-warp/issues/1194) tracks optional size reduction.
 
+The current ceilings are 1,000,000 compressed bytes, 4,500,000 unpacked bytes and 1,750 entries.
+
 ## Allowlist
 
 The package may contain only these path classes:

@@ -87,7 +87,9 @@ describe('ConeLaneBasis', () => {
     feed.append('w1', [new NodeAdd('b', new Dot('w1', 2))]);
     await cone.advance();
     await captured.retain();
-    const [retained] = await cone.retainedBases();
+    const listed = await cone.retainedBases();
+    assert(!(listed instanceof ConeObstruction), 'the cone lists its retained bases');
+    const [retained] = listed;
     expect(retained?.writerHeads()).toEqual(new Map([['w1', first.sha]]));
     expect(retained?.equals(requireBasis(captured.basis))).toBe(true);
     expect((await cone.reader.node(requireBasis(captured.basis).root, 'b')).isAlive()).toBe(false);

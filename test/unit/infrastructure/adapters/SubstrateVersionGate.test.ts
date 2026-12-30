@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { assert, describe, expect, it, vi } from 'vitest';
 
 import WarpError from '../../../../src/domain/errors/WarpError.ts';
 import { textEncode } from '../../../../src/domain/utils/bytes.ts';
@@ -191,4 +191,20 @@ describe('SubstrateVersionGate', () => {
 
     expect(history.writes).toBe(1);
   });
+});
+
+it.each([null, ''])('takes a listed writer ref that answers %j as no patch evidence (#1434)', async (reply) => {
+  const outcome = async (missing: string | null): Promise<Error> => {
+    const history = new MemorySubstrateHistory();
+    history.refs.set('refs/warp/events/writers/alice', HEAD_OID);
+    vi.spyOn(history, 'readRef').mockImplementation(async (ref) => (ref === MARKER_REF ? null : missing));
+    const showNode = vi.spyOn(history, 'showNode');
+    const refusal: unknown = await new SubstrateVersionGate(history, DEFAULT_COMMIT_MESSAGE_CODEC).ensure('events')
+      .catch((error: unknown) => error);
+    expect(showNode).not.toHaveBeenCalled();
+    assert.instanceOf(refusal, WarpError, 'expected a typed refusal');
+    return refusal;
+  };
+
+  expect((await outcome(reply)).message).toBe((await outcome(null)).message);
 });

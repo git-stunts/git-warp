@@ -26,10 +26,10 @@ export const MAX_TRACKED_PEERS = 1_000_000;
 /** Largest `Retry-After`; it sets the smallest accepted `refillTokensPerSecond`. */
 export const MAX_RETRY_AFTER_SECONDS = 86_400;
 
-const IPV6_TEXT = /^[\da-f:.]+(?:%.*)?$/isu;
+const COLON_ADDRESS_TEXT = /^[\da-f:.]+(?:%.*)?$/isu;
 const ZONE_IDENTIFIER = /%.*$/su;
-const CANONICAL_IPV4_MAPPED = /^::ffff:([\da-f]+):([\da-f]+)$/u;
-const IPV6_GROUPS = 8;
+const CANONICAL_MAPPED_ADDRESS = /^::ffff:([\da-f]+):([\da-f]+)$/u;
+const ADDRESS_GROUPS = 8;
 const PREFIX_GROUPS = 4;
 
 /**
@@ -39,12 +39,12 @@ const PREFIX_GROUPS = 4;
  * text itself. Never throws.
  */
 export function peerBucketKey(address: string): string {
-  const canonical = IPV6_TEXT.test(address) ? canonicalIpv6(address.replace(ZONE_IDENTIFIER, '')) : null;
-  return canonical === null ? address : mappedIpv4(canonical) ?? ipv6Prefix(canonical);
+  const canonical = COLON_ADDRESS_TEXT.test(address) ? canonicalColonAddress(address.replace(ZONE_IDENTIFIER, '')) : null;
+  return canonical === null ? address : mappedDottedAddress(canonical) ?? networkPrefix(canonical);
 }
 
 /** The WHATWG URL parser's canonical form: lower case, hexadecimal groups, longest zero run compressed. */
-function canonicalIpv6(address: string): string | null {
+function canonicalColonAddress(address: string): string | null {
   try {
     return new URL(`http://[${address}]`).hostname.slice(1, -1);
   } catch {
@@ -53,8 +53,8 @@ function canonicalIpv6(address: string): string | null {
 }
 
 /** The dotted IPv4 address inside a canonical IPv4-mapped address, or null for any other address. */
-function mappedIpv4(canonical: string): string | null {
-  const mapped = CANONICAL_IPV4_MAPPED.exec(canonical);
+function mappedDottedAddress(canonical: string): string | null {
+  const mapped = CANONICAL_MAPPED_ADDRESS.exec(canonical);
   return mapped === null ? null : mapped.slice(1).flatMap(groupOctets).join('.');
 }
 
@@ -64,13 +64,13 @@ function groupOctets(group: string): [high: number, low: number] {
 }
 
 /** The first 64 bits of a canonical IPv6 address. */
-function ipv6Prefix(canonical: string): string {
+function networkPrefix(canonical: string): string {
   return `${expandedGroups(canonical).slice(0, PREFIX_GROUPS).join(':')}::/64`;
 }
 
 function expandedGroups(canonical: string): string[] {
   const [head = [], tail = []] = canonical.split('::').map((half) => (half === '' ? [] : half.split(':')));
-  return [...head, ...Array.from({ length: IPV6_GROUPS - head.length - tail.length }, () => '0'), ...tail];
+  return [...head, ...Array.from({ length: ADDRESS_GROUPS - head.length - tail.length }, () => '0'), ...tail];
 }
 
 export const DEFAULT_SYNC_PEER_RATE_LIMIT: SyncPeerRateLimit = Object.freeze({

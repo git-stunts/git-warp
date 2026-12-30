@@ -6,6 +6,16 @@
 
 <!-- Required: reference at least one same-repository GitHub Issue, e.g. Fixes #123 or Refs #123. Pull request references do not satisfy this gate. -->
 
+## Changelog
+
+<!--
+Replace this comment. Write one line for each entry, "<Section>: <text>", or the single line "none".
+Do not edit CHANGELOG.md: the release task generates it from this section.
+Sections: `Release notes`, `Compatibility`, `Breaking`, `Added`, `Changed`, `Deprecated`, `Removed`,
+`Fixed`, `Performance`, `Security`, `Packaging`, `Documentation`.
+Example: "Fixed: A page no longer repeats an edge ([#123](https://github.com/git-stunts/git-warp/issues/123))."
+-->
+
 ## Test plan
 
 <!-- How was this tested? -->

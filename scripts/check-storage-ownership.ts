@@ -9,6 +9,9 @@ import {
   FORBIDDEN_CAS_MANAGEMENT_IDENTIFIERS,
   FORBIDDEN_DOMAIN_STORAGE_IDENTIFIERS,
   FORBIDDEN_STORAGE_MODULES,
+  GIT_PLUMBING_OPENER,
+  PASSIVE_PLUMBING_EXPORTS,
+  PLUMBING_ROOTS,
   PRODUCTION_ENTRYPOINTS,
   PRODUCTION_ROOTS,
   RAW_GIT_OBJECT_WRITE_COMMANDS,
@@ -76,6 +79,75 @@ export function forbiddenDomainStorageReferences(
   };
   visit(source);
   return [...violations];
+}
+
+/**
+ * Places other than `GIT_PLUMBING_OPENER` that can open plumbing, themselves or through git-cas. Such a
+ * plumbing would report the exit code 1 for a process that was killed (#1041).
+ */
+export function forbiddenPlumbingOpenings(
+  file: StorageOwnershipSource
+): string[] {
+  const { syntax: source, relativePath } = file;
+  if (relativePath === GIT_PLUMBING_OPENER) {
+    return [];
+  }
+  const violations = new Set<string>();
+  const stores = new Set<string>();
+  const visit = (node: ts.Node): void => {
+    if (importsPlumbingOpener(node)) {
+      violations.add(`${relativePath} imports what opens plumbing; use openGitPlumbing`);
+    }
+    if (ts.isImportDeclaration(node) && importedModuleName(node) === '@git-stunts/git-cas') {
+      for (const { local } of importedValues(node)) {
+        stores.add(local);
+      }
+    }
+    if (opensStore(node, stores)) {
+      violations.add(`${relativePath} lets git-cas open plumbing; give it openGitPlumbing`);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return [...violations];
+}
+
+/** Whether a node brings in, or passes on, a value of plumbing that is not known to open nothing. */
+function importsPlumbingOpener(node: ts.Node): boolean {
+  if (importedModuleName(node) !== '@git-stunts/plumbing') {
+    return false;
+  }
+  if (ts.isImportDeclaration(node)) {
+    return importedValues(node).some(({ imported }) => !PASSIVE_PLUMBING_EXPORTS.has(imported));
+  }
+  return ts.isCallExpression(node) || (ts.isExportDeclaration(node) && !node.isTypeOnly);
+}
+
+/** The value bindings of an import. The default and the namespace have the names `default` and `*`. */
+function importedValues(node: ts.ImportDeclaration): readonly { readonly imported: string; readonly local: string }[] {
+  const clause = node.importClause;
+  if (clause === undefined || clause.isTypeOnly) {
+    return [];
+  }
+  const values = clause.name === undefined ? [] : [{ imported: 'default', local: clause.name.text }];
+  const bindings = clause.namedBindings;
+  if (bindings === undefined) {
+    return values;
+  }
+  if (ts.isNamespaceImport(bindings)) {
+    return [...values, { imported: '*', local: bindings.name.text }];
+  }
+  return [...values, ...bindings.elements.filter((element) => !element.isTypeOnly)
+    .map((element) => ({ imported: (element.propertyName ?? element.name).text, local: element.name.text }))];
+}
+
+/** `Store.open`, or `namespace.default.open`: git-cas opens plumbing itself there. */
+function opensStore(node: ts.Node, stores: ReadonlySet<string>): boolean {
+  if (!ts.isPropertyAccessExpression(node) || node.name.text !== 'open') {
+    return false;
+  }
+  const owner = ts.isPropertyAccessExpression(node.expression) ? node.expression.expression : node.expression;
+  return ts.isIdentifier(owner) && stores.has(owner.text);
 }
 
 export function forbiddenStorageModulePlacement(
@@ -195,8 +267,14 @@ export function findStorageOwnershipViolations(repoRoot: string): string[] {
   const domainFiles = DOMAIN_STORAGE_ROOTS.flatMap((root) =>
     productionTypeScriptFiles(repoRoot, root)
   ).filter((path) => domain.selects(read(path))).map(parse);
+  const opening = StorageOwnershipTriggers.plumbing();
+  const openingFiles = [
+    ...PLUMBING_ROOTS.flatMap((root) => productionTypeScriptFiles(repoRoot, root)),
+    ...PRODUCTION_ENTRYPOINTS.map((path) => resolve(repoRoot, path)),
+  ].filter((path) => opening.selects(read(path))).map(parse);
   return [
     ...new Set([
+      ...openingFiles.flatMap(forbiddenPlumbingOpenings),
       ...productionFiles.flatMap(forbiddenRemovedReferences),
       ...productionFiles.flatMap(forbiddenStorageModulePlacement),
       ...productionFiles.flatMap(forbiddenCasManagementImplementations),

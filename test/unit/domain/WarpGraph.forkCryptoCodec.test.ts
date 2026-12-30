@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { openMemoryRuntimeHostProduct as openRuntimeHostProduct } from '../../helpers/MemoryRuntimeHost.ts';
+import { createFakeCodecPort, createMockCrypto } from '../../helpers/mockPorts.ts';
 import {
   createWarpGraphMockPersistence as createMockPersistence,
   createMockPatch,
@@ -18,13 +19,8 @@ describe('WarpCore.fork crypto/codec propagation', () => {
 
   beforeEach(async () => {
     persistence = createMockPersistence();
-    mockCrypto = {
-      digest: async () => 'mockhash',
-    };
-    mockCodec = {
-      encode: (/** @type {any} */ obj) => Buffer.from(JSON.stringify(obj)),
-      decode: (/** @type {any} */ buf) => JSON.parse(buf.toString()),
-    };
+    mockCrypto = createMockCrypto();
+    mockCodec = createFakeCodecPort();
 
     graph = await openRuntimeHostProduct({
       persistence,

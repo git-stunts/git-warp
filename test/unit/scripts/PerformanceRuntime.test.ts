@@ -2,17 +2,18 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Plumbing from '@git-stunts/plumbing';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { CollectableStream } from '../../../src/infrastructure/adapters/GitTimelineHistoryAdapter.ts';
 import {
   CountingPlumbing,
 } from '../../../scripts/performance/PerformanceRuntime.ts';
-import type {
-  PerformanceCatFileSession,
-  PerformanceFastImportSession,
-  PerformanceGitPlumbing,
-  PerformanceMktreeSession,
-  PerformanceUpdateRefSession,
+import {
+  requireSessions,
+  type PerformanceCatFileSession,
+  type PerformanceFastImportSession,
+  type PerformanceGitPlumbing,
+  type PerformanceMktreeSession,
+  type PerformanceUpdateRefSession,
 } from '../../../scripts/performance/PerformanceGitPlumbing.ts';
 import RecordingMaterializationWorkspace
   from '../../../scripts/performance/RecordingMaterializationWorkspace.ts';
@@ -111,6 +112,15 @@ describe('performance plumbing session fidelity', () => {
     } finally {
       await rm(repositoryPath, { recursive: true, force: true });
     }
+  });
+
+  it('accepts only plumbing that opens every counted session', () => {
+    const sessions = new RecordingSessionPlumbing();
+    expect(requireSessions(sessions)).toBe(sessions);
+
+    const { emptyTree } = sessions;
+    const oneShot = { emptyTree, execute: vi.fn(), executeStream: vi.fn() };
+    expect(() => requireSessions(oneShot)).toThrow('needs plumbing that opens Git sessions');
   });
 
   it('delegates persistent protocols and counts one process start per session', async () => {

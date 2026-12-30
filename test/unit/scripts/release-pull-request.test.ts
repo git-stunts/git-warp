@@ -42,6 +42,10 @@ describe('generated release PR body', () => {
     expect(releasePullRequest().body()).not.toMatch(/\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b/iu);
   });
 
+  it('has a changelog section with no entry, because the release PR carries the entries of the others', () => {
+    expect(releasePullRequest().body()).toContain('\n## Changelog\n\nnone\n\n');
+  });
+
   it('names the release tag and its release branch', () => {
     expect(releasePullRequest().body()).toContain('`v21.0.0` release from `release/v21.0.0`');
   });

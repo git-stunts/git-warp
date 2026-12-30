@@ -107,36 +107,49 @@ function collectCodecCallViolation(
   sourceText: string,
   violations: CodecBoundaryViolation[],
 ): void {
-  if (!ts.isPropertyAccessExpression(node.expression)) {
-    return;
-  }
-  const methodName = node.expression.name.text;
+  const callee = unwrapped(node.expression);
+  const methodName = accessedName(callee);
   if (methodName !== 'encode' && methodName !== 'decode') {
     return;
   }
-  const receiver = node.expression.expression;
-  const receiverName = codecReceiverName(receiver);
-  if (receiverName === null) {
+  const receiver = isAccess(callee) ? unwrapped(callee.expression) : null;
+  if (receiver === null || !isCodecReceiver(receiver)) {
     return;
   }
   violations.push({
-    label: `calls ${receiverName}.${methodName}()`,
+    label: `calls ${sourceText.slice(receiver.getStart(), receiver.getEnd())}.${methodName}()`,
     evidence: sourceText.slice(node.expression.getStart(), node.expression.getEnd()),
   });
 }
 
-function codecReceiverName(node: ts.Expression): string | null {
-  if (ts.isIdentifier(node) && CODEC_RECEIVER_NAMES.has(node.text)) {
-    return node.text;
+function isAccess(node: ts.Expression): node is ts.PropertyAccessExpression | ts.ElementAccessExpression {
+  return ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node);
+}
+
+/** The expression inside parentheses, casts and non-null assertions, which change no receiver. */
+function unwrapped(node: ts.Expression): ts.Expression {
+  let inner = node;
+  while (ts.isParenthesizedExpression(inner) || ts.isAsExpression(inner) || ts.isSatisfiesExpression(inner) || ts.isNonNullExpression(inner)) {
+    inner = inner.expression;
   }
-  if (
-    ts.isPropertyAccessExpression(node)
-    && node.name.text === '_codec'
-    && node.expression.kind === ts.SyntaxKind.ThisKeyword
-  ) {
-    return 'this._codec';
+  return inner;
+}
+
+/** The member an access names: `a.b`, `a?.b`, `a.#b` and `a['b']` all name `b`. */
+function accessedName(node: ts.Expression): string | null {
+  if (ts.isPropertyAccessExpression(node)) {
+    return node.name.text.replace(/^#/u, '');
+  }
+  if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression)) {
+    return node.argumentExpression.text;
   }
   return null;
+}
+
+/** A codec by its own name, or the codec member of any owner, however deep the owner is nested. */
+function isCodecReceiver(node: ts.Expression): boolean {
+  const name = ts.isIdentifier(node) ? node.text : accessedName(node);
+  return name !== null && CODEC_RECEIVER_NAMES.has(name);
 }
 
 /**
@@ -179,3 +192,39 @@ const INDEX_FILES = [
 tripwireSuite('P5 tripwire: patch files must not touch codec/bytes', PATCH_FILES);
 tripwireSuite('P5 tripwire: checkpoint files must not touch codec/bytes', CHECKPOINT_FILES);
 tripwireSuite('P5 tripwire: index builder files must not touch codec/bytes', INDEX_FILES);
+
+describe('P5 tripwire: codec receivers the checker recognizes', () => {
+  function labels(statement: string): readonly string[] {
+    return collectCodecBoundaryViolations('fixture.ts', statement).map(({ label }) => label);
+  }
+
+  it.each([
+    ['a bare codec', 'codec.encode(patch);', 'calls codec.encode()'],
+    ['the codec of this object', 'this._codec.decode(bytes);', 'calls this._codec.decode()'],
+    ['a private codec', 'class A { #codec; read() { return this.#codec.decode(bytes); } }', 'calls this.#codec.decode()'],
+    ['the codec of a nested owner', 'this._graph._codec.encode(patch);', 'calls this._graph._codec.encode()'],
+    ['the codec of an options bag', 'options.ports.codec.decode(bytes);', 'calls options.ports.codec.decode()'],
+    ['the codec of a call result', 'this.host().codec.encode(patch);', 'calls this.host().codec.encode()'],
+    ['an optional codec', 'this._graph?._codec?.encode(patch);', 'calls this._graph?._codec.encode()'],
+    ['an asserted codec', '(this._graph._codec as CodecPort)!.encode(patch);', 'calls this._graph._codec.encode()'],
+    ['a codec by element access', "host['_codec']['encode'](patch);", "calls host['_codec'].encode()"],
+    ['a codec call inside another call', 'storage.write(host._codec.encode(patch));', 'calls host._codec.encode()'],
+  ])('finds %s', (_name, statement, label) => {
+    expect(labels(statement)).toEqual([label]);
+  });
+
+  it.each([
+    ['a journal call', 'await this._patchJournal.appendPatch(request);'],
+    ['a journal of the same nested owner', 'await this._graph._patchJournal.readPatch(message);'],
+    ['an adapter that owns its encoding', 'this._graph._checkpointStore.encode(state);'],
+    ['the text encoder of an owner', 'this._ports.text.encode(value); new TextEncoder().encode(value);'],
+    ['the commit message codec', 'this._graph._commitMessageCodec.decodePatch(message);'],
+    ['another method of a codec', 'this._graph._codec.toString();'],
+    ['an owner that a codec holds', 'this._codec.metrics.encode(value);'],
+    ['a member the source cannot name', 'host[member].encode(value); codec[method](value);'],
+    ['a bare function', 'encode(value);'],
+    ['a codec passed on without a call', 'createStore({ codec: this._graph._codec, encode: this._graph._codec.encode });'],
+  ])('admits %s', (_name, statement) => {
+    expect(labels(statement)).toEqual([]);
+  });
+});

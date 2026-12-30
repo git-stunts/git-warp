@@ -6,7 +6,7 @@
  * nothing. An open policy folds the same patch over the same records.
  */
 
-import { describe, expect, it } from 'vitest';
+import { assert, describe, expect, it } from 'vitest';
 import PatchEntry from '../../../../../src/domain/artifacts/PatchEntry.ts';
 import { Dot } from '../../../../../src/domain/crdt/Dot.ts';
 import ConeBasis from '../../../../../src/domain/services/cone/ConeBasis.ts';
@@ -51,9 +51,7 @@ async function storeHoldingOwnedFact(): Promise<{ readonly store: InMemoryConeRe
   feed.append('carol', [...writer('carol', base).attachReference(node(ALICE), SLOT_NAME, owned('team/child')).build().ops]);
   const store = new InMemoryConeRecordStore();
   const basis = await ConeLaneBasis.ofLane({ store, feed, lane: LANE, admission: OPEN_ADMISSION }).advance();
-  if (!(basis instanceof ConeBasis)) {
-    throw new Error('expected a cone basis');
-  }
+  assert(basis instanceof ConeBasis);
   return { store, root: basis.root };
 }
 
@@ -67,9 +65,9 @@ describe('ConeFold over stored records that hold an owned fact (#1324, F-38)', (
 
     const outcome = await ConeFold.fold(session, patchEntry);
 
-    expect(outcome).toBeInstanceOf(ConeOwnedReferenceObstruction);
+    assert(outcome instanceof ConeOwnedReferenceObstruction);
     expect(outcome).toMatchObject({ code: 'E_GRAPH_REFERENCE_ADMISSION_CLOSED' });
-    expect(outcome instanceof ConeOwnedReferenceObstruction ? outcome.refusal : null).toBeInstanceOf(OwnedReferenceStateObstruction);
+    expect(outcome.refusal).toBeInstanceOf(OwnedReferenceStateObstruction);
     expect((await session.commit()).equals(root)).toBe(true);
     expect(store.recordWrites).toBe(writesBefore);
   });

@@ -41,7 +41,8 @@ import { computeStateHash } from './services/state/StateSerializer.ts';
 import MaterializeController, { type MaterializeResult } from './services/controllers/MaterializeController.ts';
 import RuntimePatchCollector from './warp/RuntimePatchCollector.ts';
 import RuntimeDetachedFactory from './warp/RuntimeDetachedFactory.ts';
-import BitmapNeighborProvider, { type LogicalIndex } from './services/index/BitmapNeighborProvider.ts';
+import BitmapNeighborProvider from './services/index/BitmapNeighborProvider.ts';
+import type { LogicalIndex } from './services/index/logicalIndexHelpers.ts';
 import { cloneState } from './services/JoinReducer.ts';
 import { diffStates, isEmptyDiff, type StateDiffResult } from './services/state/StateDiff.ts';
 import {
@@ -79,8 +80,7 @@ import type MaterializationStorePort from '../ports/MaterializationStorePort.ts'
 import type MaterializationHandle from './materialization/MaterializationHandle.ts';
 import type RuntimeStorageProviderPort from '../ports/RuntimeStorageProviderPort.ts';
 import type SyncReplayProtectionPort from '../ports/SyncReplayProtectionPort.ts';
-import type ReferenceAdmissionPolicy from './services/ReferenceAdmissionPolicy.ts';
-import ReferenceAdmissionStep from './services/ReferenceAdmissionStep.ts';
+import ReferenceAdmissionPolicy from './services/ReferenceAdmissionPolicy.ts';
 import CheckpointTailAdmissionBinding from './services/optic/CheckpointTailAdmissionBinding.ts';
 import type { EffectPipeline } from './services/EffectPipeline.ts';
 import type WarpState from './services/state/WarpState.ts';
@@ -327,7 +327,7 @@ export default class RuntimeHost {
       effectPipeline,
       openStateSession,
       scheduler,
-      referenceAdmission,
+      referenceAdmission = ReferenceAdmissionPolicy.CURRENT,
       httpClient,
       operationPolicy,
     } = options;
@@ -376,7 +376,7 @@ export default class RuntimeHost {
     this._stateHashService = stateHashService;
     this._syncReplayProtection = syncReplayProtection ?? null;
     // The binding is the one holder of the policy; `_referenceAdmission` reads it (#1324, F-36).
-    CheckpointTailAdmissionBinding.bind(this, ReferenceAdmissionStep.under(referenceAdmission).policy);
+    CheckpointTailAdmissionBinding.bind(this, referenceAdmission);
 
     this._createSyncTrustGate = (override) => {
       const config = normalizeTrustConfig(override ?? this._trustConfig);
@@ -746,7 +746,7 @@ export default class RuntimeHost {
 
   admitIntent: IntentCapability['admitIntent'] = (...args) => this._intentController.admitIntent(...args);
   queueIntent: IntentCapability['queueIntent'] = (...args) => this._intentController.queueIntent(...args);
-  getWriterIntents: IntentCapability['getWriterIntents'] = (...args) => this._intentController.getWriterIntents(...args);
+  getStrandQueuedIntents: IntentCapability['getStrandQueuedIntents'] = (...args) => this._intentController.getStrandQueuedIntents(...args);
 
   hasNode: QueryCapability['hasNode'] = (...args) => this._queryController.hasNode(...args);
   getEdgeProps: QueryCapability['getEdgeProps'] = (...args) => this._queryController.getEdgeProps(...args);
@@ -919,7 +919,6 @@ export default class RuntimeHost {
           if (!ck) { return null; }
           return { state: ck.state, maxLamport: this._maxLamportFromState(ck.state) };
         },
-        admission: this._referenceAdmission,
       });
     }
     return this._temporalQuery;

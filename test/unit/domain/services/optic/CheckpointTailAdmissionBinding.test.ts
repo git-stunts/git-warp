@@ -76,11 +76,18 @@ describe('CheckpointTailAdmissionBinding (#819, F-23)', () => {
     expect(read).toThrow(expect.objectContaining({ code: SOURCE_ERROR, context: { field: 'admission', reason: 'unbound' } }));
   });
 
-  it('refuses a held owned-reference mark on an unbound source with the unbound refusal (#1324, F-34)', () => {
-    const source = new EmptySource();
-
-    expect(() => CheckpointTailAdmissionBinding.requireAdmittedMark(source, CHECKPOINT_SHA, SavedOwnedReferenceMark.HELD))
+  it.each([
+    ['a held', SavedOwnedReferenceMark.HELD],
+    ['no', SavedOwnedReferenceMark.NONE],
+  ])('refuses a basis with %s owned-reference mark on an unbound source (#1324, F-34)', (_name, mark) => {
+    expect(() => CheckpointTailAdmissionBinding.requireAdmittedMark(new EmptySource(), CHECKPOINT_SHA, mark))
       .toThrow(expect.objectContaining({ code: SOURCE_ERROR, context: { field: 'admission', reason: 'unbound' } }));
+  });
+
+  it('admits an unmarked basis on a source that is bound to the closed gate (#1310)', () => {
+    const source = new EmptySource();
+    CheckpointTailAdmissionBinding.bind(source, ReferenceAdmissionPolicy.CURRENT);
+
     expect(() => CheckpointTailAdmissionBinding.requireAdmittedMark(source, CHECKPOINT_SHA, SavedOwnedReferenceMark.NONE)).not.toThrow();
   });
 

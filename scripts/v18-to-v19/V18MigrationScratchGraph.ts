@@ -1,7 +1,6 @@
-import Plumbing from '@git-stunts/plumbing';
-
 import WarpCore from '../../src/domain/WarpCore.ts';
 import GitCasRepositoryAdapter from '../../src/infrastructure/adapters/GitCasRepositoryAdapter.ts';
+import { openGitPlumbing } from '../../src/infrastructure/adapters/GitPlumbingRuntimeAdapter.ts';
 import GitTimelineHistoryAdapter from '../../src/infrastructure/adapters/GitTimelineHistoryAdapter.ts';
 import { DEFAULT_COMMIT_MESSAGE_CODEC } from '../../src/infrastructure/adapters/TrailerCommitMessageCodecAdapter.ts';
 import WebCryptoAdapter from '../../src/infrastructure/adapters/WebCryptoAdapter.ts';
@@ -17,7 +16,7 @@ export async function openScratchGraph(
   close(): Promise<void>;
   graph: Awaited<ReturnType<typeof WarpCore.open>>;
 }>> {
-  const plumbing = await Plumbing.createDefault({ cwd: repositoryPath });
+  const plumbing = await openGitPlumbing(repositoryPath);
   const history = new GitTimelineHistoryAdapter({ plumbing });
   const clock = new HostClockAdapter();
   const storage = new GitCasRepositoryAdapter({ plumbing, history, clock });

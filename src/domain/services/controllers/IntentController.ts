@@ -5,6 +5,7 @@
  */
 
 import type IntentCapability from '../../capabilities/IntentCapability.ts';
+import type { QueuedIntentOwner } from '../../capabilities/IntentCapability.ts';
 import AdmissionObstructionReason from '../../admission/AdmissionObstructionReason.ts';
 import AdmissionRetryDisposition from '../../admission/AdmissionRetryDisposition.ts';
 import type { IntentAdmissionReceipt } from '../../admission/IntentAdmissionReceipt.ts';
@@ -259,9 +260,9 @@ export default class IntentController implements IntentCapability {
     );
   }
 
-  async getWriterIntents(writerId: string): Promise<WarpIntentDescriptor[]> {
+  async getStrandQueuedIntents(owner: QueuedIntentOwner): Promise<WarpIntentDescriptor[]> {
     return await this._host._intentStore
-      .scan(this._host._graphName, 'queued', writerId)
+      .scan(this._host._graphName, 'queued', owner.strandId)
       .collect();
   }
 

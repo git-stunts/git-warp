@@ -9,7 +9,20 @@ declare module '@git-stunts/plumbing' {
   type GitExecuteOptions = {
     readonly args: string[];
     readonly input?: string | Buffer;
+    readonly retryPolicy?: {
+      readonly maxAttempts: number;
+      readonly totalTimeout: number;
+      getDelay(_attempt: number): number;
+    };
+    readonly timeout?: number;
   };
+
+  export class CommandRetryPolicy {
+    constructor(_options?: { maxAttempts?: number; totalTimeout?: number });
+    readonly maxAttempts: number;
+    readonly totalTimeout: number;
+    getDelay(_attempt: number): number;
+  }
 
   export default class GitPlumbing {
     readonly emptyTree: string;

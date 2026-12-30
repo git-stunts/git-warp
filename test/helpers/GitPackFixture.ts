@@ -2,8 +2,18 @@ import { execFileSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
+/** Git's own list of the variables, such as `GIT_DIR`, that tie a process to one repository. */
+const REPOSITORY_VARIABLES: ReadonlySet<string> = new Set(
+  execFileSync('git', ['rev-parse', '--local-env-vars'], { encoding: 'utf8' }).trim().split('\n'),
+);
+
+/** The process environment without those variables, which Git honors over the working directory. */
+function repositoryNeutralEnvironment(): Record<string, string | undefined> {
+  return Object.fromEntries(Object.entries(process.env).filter(([name]) => !REPOSITORY_VARIABLES.has(name)));
+}
+
 function git(cwd: string, args: readonly string[], input?: string): string {
-  return execFileSync('git', args, { cwd, input, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
+  return execFileSync('git', args, { cwd, env: repositoryNeutralEnvironment(), input, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
 }
 
 /** Makes every later fast-import in this repository keep its pack, as a bulk load does. */

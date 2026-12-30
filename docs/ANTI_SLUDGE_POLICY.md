@@ -453,6 +453,8 @@ Also reject if:
 
 All gates run in CI (`ci.yml`) and must pass before merge.
 
+IRONCLAD M9 treats a missing scan root, `contracts/any-fence.json`, or `index.d.ts` as absent and skips it. An input that exists but cannot be read or listed, or a fence whose `wildcardCount` is not a finite, nonnegative integer, fails the gate and names the path.
+
 ---
 
 ## 16. Final rule

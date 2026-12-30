@@ -46,7 +46,14 @@ export class NodeLifecycleShard extends IndexShard {
   }
 }
 
+function requireList(records: readonly NodeLifecycleRecord[]): void {
+  if (!Array.isArray(records)) {
+    throw new WarpError('Node lifecycle shard records must be a list', 'E_INVALID_SHARD');
+  }
+}
+
 function requireRecords(records: readonly NodeLifecycleRecord[]): readonly NodeLifecycleRecord[] {
+  requireList(records);
   let previous: string | null = null;
   for (const record of records) {
     if (!(record instanceof NodeLifecycleRecord)) {

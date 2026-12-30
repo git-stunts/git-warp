@@ -1,4 +1,5 @@
 import WarpError from '../../domain/errors/WarpError.ts';
+import readWriterTip from '../../domain/services/readWriterTip.ts';
 import {
   buildSubstrateVersionRef,
   buildWritersPrefix,
@@ -103,7 +104,7 @@ export default class SubstrateVersionGate {
   async #unmarkedEvidence(graphName: string): Promise<UnmarkedEvidence> {
     let evidence: UnmarkedEvidence = 'no-writer-patches';
     for (const ref of await this.#history.listRefs(buildWritersPrefix(graphName))) {
-      const head = await this.#history.readRef(ref);
+      const head = await readWriterTip(this.#history, ref);
       const message = head === null ? '' : await this.#history.showNode(head);
       if (this.#codec.detectKind(message) === 'patch') {
         if (!this.#isCurrentPatch(message)) { return 'legacy-patch-commits'; }

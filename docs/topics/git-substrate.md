@@ -104,7 +104,7 @@ git-warp owns local runtime truth over Git-backed history. Continuum owns the sh
 
 ## Garbage collection
 
-The git-warp runtime writes Git objects only through plumbing commands. These never start `git gc --auto`, and the runtime does not run garbage collection itself. Measured with git-cas 7.2.0 and Git 2.39.5, a retained write adds about 55 loose objects (about 220 KiB on a filesystem with 4 KiB blocks) and one permanent ref under `refs/cas/reservation-custody/`.
+The git-warp runtime writes Git objects only through plumbing commands. These never start `git gc --auto`, and the runtime does not run garbage collection itself. Above 50 packs, git-warp runs `git repack --geometric=2 -d` in the background after a write, which rewrites packs but removes no object; see [Operations: Automatic geometric repack](../operations/README.md#automatic-geometric-repack). Measured with git-cas 7.2.0 and Git 2.39.5, a retained write adds about 55 loose objects (about 220 KiB on a filesystem with 4 KiB blocks) and one permanent ref under `refs/cas/reservation-custody/`.
 
 15 to 21 of those objects are unreachable when the write returns: the three reservation-ledger generations that later transitions replace (4 to 6 objects each, more as the index gets deeper), the 2 scaffolding commits that `git fast-import` needs, and the write's attempt-journal blob. Objects that later writes replace, such as the cone head trees, bring the total to about 26 per write. Each ledger transition writes a new parentless generation. Its index gets one level deeper for every sixteenfold increase in records, so the count grows slowly with history.
 

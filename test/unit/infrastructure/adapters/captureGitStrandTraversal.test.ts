@@ -73,6 +73,12 @@ it('selects the nonempty braid pin and rejects a pin that names another strand',
   const corrupt = encode({ ...descriptor, braid: { readOverlays: [{ ...overlay, strandId: otherBraidId }] } });
   expect(() => pinnedStrandTips(readStrandBasisDescriptor(corrupt, graph, id))).toThrow(expect.objectContaining({ code: 'E_STRAND_CORRUPT', message: 'The braid pin names another strand' }));
   expect(() => readStrandBasisDescriptor(bytes, graph, braidId)).toThrow(expect.objectContaining({ code: 'E_STRAND_CORRUPT' }));
+  const foreign = encode({ ...descriptor, graphName: 'other' });
+  expect(() => readStrandBasisDescriptor(foreign, graph, id)).toThrow(expect.objectContaining({
+    code: 'E_STRAND_GRAPH_MISMATCH', context: { graphName: graph, strandId: id, descriptorGraphName: 'other' },
+  }));
+  const foreignLane = encode({ ...descriptor, genesis: { ...descriptor.genesis, lane: 'other' } });
+  expect(() => readStrandBasisDescriptor(foreignLane, graph, id)).toThrow(expect.objectContaining({ code: 'E_STRAND_CORRUPT' }));
   const clipped = encode({ ...descriptor, baseObservation: { ...descriptor.baseObservation, lamportCeiling: 1 } });
   expect(() => readStrandBasisDescriptor(clipped, graph, id)).toThrow(expect.objectContaining({ code: 'E_STRAND_CONE_CEILING' }));
 });

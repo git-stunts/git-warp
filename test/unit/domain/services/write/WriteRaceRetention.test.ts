@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import IndeterminateWriteReceipt from '../../../../../src/domain/api/IndeterminateWriteReceipt.ts';
 import RetainedWriteReceipt from '../../../../../src/domain/api/RetainedWriteReceipt.ts';
 import UnretainedWriteReceipt from '../../../../../src/domain/api/UnretainedWriteReceipt.ts';
@@ -322,7 +322,8 @@ describe('a settled write reports the races its core binds', () => {
     const { fixture, saved, custody } = await rebuilding([DAVE_BODY], record().races);
     const logger = new CapturingLogger();
     const recovery = new ConeWriteRecovery({
-      graph: 'g', custody, journal: fixture.journal, probe: fixture.probe, settlement: fixture.settlement, clock: () => 1, logger,
+      graph: 'g', custody, journal: fixture.journal, probe: fixture.probe, settlement: fixture.settlement,
+      clock: vi.fn<() => number>().mockReturnValue(1), logger,
     });
 
     await recovery.sweep();
@@ -333,6 +334,7 @@ describe('a settled write reports the races its core binds', () => {
       message: expect.stringContaining('keep'),
       fields: { graph: 'g', code: 'E_WRITE_CORE_MISMATCH', count: 1, refs: [`refs/warp-local/g/write-attempts/${ATTEMPT.value}`] },
     }]);
+    expect(logger.heard[0]?.message).toContain('`count` covers only the refs that this sweep read; the clone can hold more');
     expect(await fixture.journal.read(ATTEMPT)).toEqual(saved);
   });
 

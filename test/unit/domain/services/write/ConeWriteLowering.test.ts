@@ -196,6 +196,17 @@ describe('ConeWriteLowering', () => {
     }
   });
 
+  it('rejects with the same value when the basis open or the premise read throws a value that is not an Error (#1111)', async () => {
+    const thrown = Object.freeze({ reason: 'not an Error' });
+    const premise = vi.fn<Premise>().mockRejectedValue(thrown);
+    const patch = builder();
+    vi.spyOn(patch, 'prepareConeWriteBasis').mockRejectedValue(thrown);
+
+    for (const run of [lowering({ premise }), lowering({ patch })]) {
+      await expect(run.lower(request)).rejects.toBe(thrown);
+    }
+  });
+
   it('names corrupt patch history met while fixing the basis or opening the patch (#1111)', async () => {
     const failure = new SyncError('patch history is broken', { code: 'E_SYNC_PATCH_HISTORY' });
     const failing = async (): Promise<never> => await Promise.reject(failure);

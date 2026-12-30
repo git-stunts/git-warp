@@ -2,8 +2,7 @@ import ConeRecordError from '../../../errors/ConeRecordError.ts';
 import SelectionDirectoryLayout from '../../../retained/SelectionDirectoryLayout.ts';
 import type ConePatchFeedPort from '../../../../ports/ConePatchFeedPort.ts';
 import type ConeRecordStorePort from '../../../../ports/ConeRecordStorePort.ts';
-import type ReferenceAdmissionPolicy from '../../ReferenceAdmissionPolicy.ts';
-import ReferenceAdmissionStep from '../../ReferenceAdmissionStep.ts';
+import ReferenceAdmissionPolicy from '../../ReferenceAdmissionPolicy.ts';
 import type CapturedConeBasis from '../CapturedConeBasis.ts';
 import ConeBasis from '../ConeBasis.ts';
 import ConeBasisHead from '../ConeBasisHead.ts';
@@ -83,7 +82,7 @@ export default class CapturedWorldlineAcquirer {
     this.#head = ConeBasisHead.forLane(options.lane);
     this.#store = options.store;
     this.#feed = options.feed;
-    this.#admission = ReferenceAdmissionStep.under(options.admission).policy;
+    this.#admission = options.admission ?? ReferenceAdmissionPolicy.CURRENT;
     this.#directory = options.directory ?? SelectionDirectoryLayout.CURRENT;
     this.#derivation = new FrontierDerivationService({
       lane: options.lane, store: options.store, feed: options.feed, admission: this.#admission, directory: this.#directory,
@@ -141,8 +140,7 @@ export default class CapturedWorldlineAcquirer {
   }
 
   #checkMark(stored: StoredConeBasis): StoredConeBasis | ConeOwnedReferenceObstruction {
-    if (!stored.basis.ownedReferences.holdsOwnedFacts) { return stored; }
-    const refusal = ReferenceAdmissionStep.under(this.#admission).refusedMark(`cone basis ${this.#head.ref()}`);
+    const refusal = this.#admission.storedBasisObstruction(stored.basis.ownedReferences, `cone basis ${this.#head.ref()}`);
     return refusal === null ? stored : new ConeOwnedReferenceObstruction(refusal);
   }
 
