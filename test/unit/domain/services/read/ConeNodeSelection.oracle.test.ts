@@ -12,8 +12,9 @@ import ConeRecordKey from '../../../../../src/domain/services/cone/ConeRecordKey
 import ConeRoot from '../../../../../src/domain/services/cone/ConeRoot.ts';
 import ContentAttachmentProjection from '../../../../../src/domain/services/ContentAttachmentProjection.ts';
 import { applyFast } from '../../../../../src/domain/services/JoinReducer.ts';
-import ConeNodeSelectionPager from '../../../../../src/domain/services/read/ConeNodeSelectionPager.ts';
-import NodeSelectionCursor from '../../../../../src/domain/services/read/NodeSelectionCursor.ts';
+import ConeSelectionPager from '../../../../../src/domain/services/read/ConeSelectionPager.ts';
+import NodeSelectionPlan from '../../../../../src/domain/services/read/NodeSelectionPlan.ts';
+import SelectionCursor from '../../../../../src/domain/services/read/SelectionCursor.ts';
 import ReadMeter from '../../../../../src/domain/services/read/ReadMeter.ts';
 import type { PageEnd } from '../../../../../src/domain/services/read/ReadPager.ts';
 import WarpState from '../../../../../src/domain/services/state/WarpState.ts';
@@ -78,10 +79,10 @@ function only(store: InMemoryConeRecordStore, allowed: readonly string[]): InMem
 
 async function selected(store: InMemoryConeRecordStore, root: ConeRoot, selection: NodeSelection, size: number): Promise<string[]> {
   const cone = ConeLaneBasis.ofLane({ lane: 'graph', store, feed: new MemoryConeFeed('graph') });
-  const pager = new ConeNodeSelectionPager({ cone, basis: coneBasisFixture(root, ConeFrontier.empty()), selection });
+  const pager = new ConeSelectionPager({ cone, basis: coneBasisFixture(root, ConeFrontier.empty()), plan: new NodeSelectionPlan(selection) });
   const ids: string[] = [];
-  let end: PageEnd<NodeSelectionCursor> = NodeSelectionCursor.START;
-  while (end instanceof NodeSelectionCursor) {
+  let end: PageEnd<SelectionCursor> = SelectionCursor.START;
+  while (end instanceof SelectionCursor) {
     const page = pager.page(end, size, new ReadMeter(AMPLE, AMPLE));
     let next = await page.next();
     let emitted = 0;

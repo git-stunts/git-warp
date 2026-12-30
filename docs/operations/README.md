@@ -500,13 +500,15 @@ The grant's budget is charged for readings only, so a page can do storage work t
 
 Ask for a smaller page, fewer labels or a smaller depth. If a small page of a plain request still fails, report the lane, the origin, the request and the basis so the lists can be diagnosed. Do not rebuild the cone for this failure: a rebuild writes the same lists.
 
-### A node selection fails with `selection-physical-guard-exceeded`
+### A selection fails with `selection-physical-guard-exceeded`
 
-One page of `nodesWith` opened 100,000 cone records ([#816](https://github.com/git-stunts/git-warp/issues/816)). The read fails and does not complete. Readings that the page gave before the failure are not a whole answer. No option sets the limit, and no receipt reports the count.
+One page of `nodesWith` or `edgesWith` opened 100,000 cone records ([#816](https://github.com/git-stunts/git-warp/issues/816)). The read fails and does not complete. Readings that the page gave before the failure are not a whole answer. No option sets the limit, and no receipt reports the count.
 
 A page walks the marked positions until it has its nodes and one more. At each position it probes one block for each key, and it reads the address pages of every add of a node that it finds. A graph with very many writers or nodes, and keys that few nodes share, can use the limit before the page is full. A smaller page does not help in that case, because the walk to the next node stays the same. It helps only when a page returns tens of thousands of nodes.
 
-Nodes that were added again in turn can also use the limit. A page keeps what it decided about recent nodes, up to 65,536 adds together. When the nodes in turn hold more adds than that, the page reads and scans their records again. A page over 5,000 nodes that were each added 24 times in turn reached the limit. Two nodes with 33,000 adds each, in turn, stayed below it but took 27 seconds.
+Nodes that were added again in turn can also use the limit. A page keeps what it decided about recent nodes, up to 65,536 adds together. When the nodes in turn hold more adds than that, the page reads and scans their records again. A page over 5,000 nodes that were each added 24 times in turn reached the limit. Two nodes with 33,000 adds each, in turn, stayed below it but took 27 seconds. An edge is met once for each writer that added it, so adding it again does not have this effect.
+
+An `edgesWith` page that names only a label opens the record of each removed edge with that label. It also reads the nodes of each edge that it meets. So tens of thousands of removed edges, or of edges that lost a node, between two present ones can use the limit. A property key or `content` in the selection skips the removed edges, but not the edges that lost a node.
 
 Report the lane, the request and the basis. Do not rebuild the cone for this failure: a rebuild writes the same blocks.
 

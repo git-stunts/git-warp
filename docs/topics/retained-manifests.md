@@ -247,7 +247,7 @@ A selection plane that refuses is corrupt or of an unknown geometry; a normal fo
 
 ### Presence blocks
 
-Layout 10 ([#1293](https://github.com/git-stunts/git-warp/issues/1293), S3 of [#816](https://github.com/git-stunts/git-warp/issues/816)) adds one index for each property key and one index for byte content. `Optic(view).nodesWith()` reads the node blocks, see [Select nodes by what they have](optic-reads.md#select-nodes-by-what-they-have). No production code reads the edge blocks yet. The tests read both with `test/helpers/retained/PresenceSelectionReader.ts`. They hold which elements show a key, never a property value.
+Layout 10 ([#1293](https://github.com/git-stunts/git-warp/issues/1293), S3 of [#816](https://github.com/git-stunts/git-warp/issues/816)) adds one index for each property key and one index for byte content. `Optic(view).nodesWith()` reads the node blocks, see [Select nodes by what they have](optic-reads.md#select-nodes-by-what-they-have). `Optic(view).edgesWith()` reads the edge blocks and the `label` blocks, see [Select edges by what they have](optic-reads.md#select-edges-by-what-they-have). The tests read both with `test/helpers/retained/PresenceSelectionReader.ts`. They hold which elements show a key, never a property value.
 
 **Members.** An element holds a register from its first write, and shows it while the register is not cleared and not older than the element's removal or re-add. Table 9c gives the members for the `_content` register, which feeds two indexes.
 
@@ -261,7 +261,7 @@ _Table 9c. The two indexes of the `_content` register. Size and MIME registers a
 
 - A node is a member on every add-dot, also a removed one, whether or not the node is alive. A read intersects the block with the `live` block. So a node removal writes no edge block, and a register that is newer than the removal needs no second write when the node comes back.
 - An edge is a member on its representatives, only while the edge itself is alive. A read must not intersect these with the `live` block, because a representative can be dead while its edge lives. The read checks both endpoints before it opens the edge record.
-- A legacy dot that two elements tagged ([#1022](https://github.com/git-stunts/git-warp/issues/1022)) stays a member while one of them shows the key. The node selection read opens the records of both and selects each one that shows the keys. The test reader needs one owner, so it refuses such a member with `E_RETAINED_ADDRESS_DUPLICATE`.
+- A legacy dot that two elements tagged ([#1022](https://github.com/git-stunts/git-warp/issues/1022)) stays a member while one of them shows the key. A selection read decides each of them from its record. It rules out an edge with another label by its key. The test reader needs one owner, so it refuses such a member with `E_RETAINED_ADDRESS_DUPLICATE`.
 
 **Which blocks exist.** An element that holds a register gives that index a block at each of its add-dots, also when the register is cleared. The registers and the add-dots only grow, so the blocks that exist do not depend on fold order. A set and a clear that wins over it write the same keys, the same bytes and the same records root in both fold orders. The block that shows nothing stays as an empty record.
 
@@ -330,7 +330,7 @@ A mark without a block of the same key is legal and not a refusal.
 
 A check of the whole presence plane against the element records belongs to repair, not to the fold. git-warp has no such check today. The recovery is the one for `E_CONE_RECORD_CORRUPT` in the [operations guide](../operations/README.md#when-execute-rejects): a rebuild of the lane head from the writer chains makes the plane again.
 
-A node selection refuses with `E_CONE_RECORD_CORRUPT` when a block, a directory record or an address page that it opens is damaged, when only one root of the directory is there, when a member has no `live` block, and when no node record supports a member. A lost Git object also refuses: with `E_MISSING_OBJECT`, or with `E_CONE_STORE_UNAVAILABLE` when it is the tree of the records root.
+A selection refuses with `E_CONE_RECORD_CORRUPT` when a block, a directory record or an address page that it opens is damaged, when only one root of the directory is there, and when no record supports a member. A node selection also refuses when a member has no `live` block. An edge selection also refuses when the directory of its label marks a block that is absent or empty. It cannot check the members of an edge that lost a node, because it does not open that edge. A lost Git object also refuses: with `E_MISSING_OBJECT`, or with `E_CONE_STORE_UNAVAILABLE` when it is the tree of the records root.
 
 **Limit of the read.** A read trusts the content of each index record that it can open. A record that was itself written wrongly can therefore give a short answer with complete coverage. Examples are a missing block or directory, a lost `live` or presence bit, and a cleared bit in a directory mask. The read cannot tell these from a key that no node has. Only a commitment over the records can show such damage to a read ([#1044](https://github.com/git-stunts/git-warp/issues/1044)). The repair check for it is [#1660](https://github.com/git-stunts/git-warp/issues/1660).
 

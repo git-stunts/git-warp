@@ -3,6 +3,7 @@ import { Coordinate, ObserverIdentity, OpticReading, Purpose, ReadBudget, WarpRe
 import WarpReadRequest from '../../../src/domain/api/WarpReadRequest.ts';
 import { intent } from '../../../advanced.ts';
 import { buildConeHeadRef } from '../../../src/domain/utils/ConeRefLayout.ts';
+import EdgeSelection from '../../../src/domain/api/EdgeSelection.ts';
 import NodeSelection from '../../../src/domain/api/NodeSelection.ts';
 import { textDecode } from '../../../src/domain/utils/bytes.ts';
 import RetainedConeRead from '../../../src/domain/services/read/RetainedConeRead.ts';
@@ -111,6 +112,8 @@ it('retains the selection of a node selection, and leaves the evidence of anothe
     const { graph, observer, purpose } = request;
     const selecting = new WarpReadRequest({ graph, observer, purpose, question: 'node.selection/v1', subject: null, key: null, selection, budget: null, retention: 'coordinate' });
     expect(await evidence(selecting)).toContain('"selection":{"content":true,"properties":["owner","title"]}');
+    const edges = new WarpReadRequest({ ...selecting, question: 'edge.selection/v1', selection: EdgeSelection.of({ label: 'links' }) });
+    expect(await evidence(edges)).toContain('"selection":{"content":false,"label":"links","properties":[]}');
     expect(await evidence(request)).not.toContain('selection');
   } finally {
     await product.close();

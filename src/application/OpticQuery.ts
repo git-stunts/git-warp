@@ -4,6 +4,8 @@ import Observer from '../domain/api/Observer.ts';
 import type { OpticValue } from '../domain/api/OpticValue.ts';
 import WitnessPropertyQuestion from '../domain/api/WitnessPropertyQuestion.ts';
 import ContentQuestion from '../domain/api/ContentQuestion.ts';
+import EdgeSelection, { type EdgeSelectionCriteria } from '../domain/api/EdgeSelection.ts';
+import EdgeSelectionQuestion from '../domain/api/EdgeSelectionQuestion.ts';
 import EntityInventoryQuestion from '../domain/api/EntityInventoryQuestion.ts';
 import NodeSelection, { type NodeSelectionCriteria } from '../domain/api/NodeSelection.ts';
 import NodeSelectionQuestion from '../domain/api/NodeSelectionQuestion.ts';
@@ -87,6 +89,15 @@ export default class OpticQuery {
     return new OpticQuery({ ...this.#fields, question: new NodeSelectionQuestion(NodeSelection.of(criteria)) });
   }
 
+  /**
+   * Asks for the present edges that have the label `label`, every property key in `properties`
+   * and, when `content` is true, a content attachment, one page per read (#816). It needs at
+   * least one criterion. An edge is present when it and both its nodes are alive.
+   */
+  edgesWith(criteria: EdgeSelectionCriteria): OpticQuery {
+    return new OpticQuery({ ...this.#fields, question: new EdgeSelectionQuestion(EdgeSelection.of(criteria)) });
+  }
+
   node(subject: string): OpticQuery {
     return new OpticQuery({ ...this.#fields, question: new NodeQuestion(subject) });
   }
@@ -140,7 +151,7 @@ export default class OpticQuery {
   page(size: PageSize): OpticQuery {
     const { question } = this.#fields;
     if (!(question instanceof PagedOpticQuestion)) {
-      throw new OpticQuestionError('Only a pageable question, such as nodesWith, edgesAround or traverse, has pages');
+      throw new OpticQuestionError('Only a pageable question, such as nodesWith, edgesWith, edgesAround or traverse, has pages');
     }
     if (!(size instanceof PageSize)) {
       throw new PageSizeError('page requires a PageSize instance');

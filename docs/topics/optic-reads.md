@@ -162,6 +162,26 @@ Read `receipt` before you treat the list as whole: only a completed receipt with
 
 A historical read does not answer this question yet.
 
+## Select edges by what they have
+
+`edgesWith({ label, properties, content })` gives the present edges that have the label, every property key in `properties` and, when `content` is `true`, a content attachment. Name at least one of the three. An edge is present when it and both its nodes are alive.
+
+```ts
+const query = Optic(view)
+  .forPurpose(purpose)
+  .edgesWith({ label: 'blocks', content: true })
+  .page(PageSize.of(50));
+```
+
+Each answer is an `OpticEdgeReading`, the same one that `edge(from, to, label)` gives. Pages, coverage, failures and limits are those of [`nodesWith`](#select-nodes-by-what-they-have), with these differences:
+
+- **Order.** Edges come by the first writer ID that added the edge, and then by the counter of that writer's first add. A removed add counts too. The order is the same for every fold order.
+- **What it reads.** With a label, the read follows the index of that label. It reads the records of the two nodes before the edge record, and it does not open an edge that lost a node. A label alone also opens the records of the removed edges with that label, because no index says that an edge was removed.
+- **What it costs.** Each reading costs 1 record and the canonical bytes of `{ from, to, label, present }`. Records that the read opens and does not select are not charged. They count toward the internal guard.
+- **What the access port sees.** The question `edge.selection/v1` and the whole `selection`, where `label` is `null` when you name none. A grant discloses the ends and the label of every present edge that meets it.
+
+No `Intent` sets a property on an edge yet, except the ones of a content attachment. Property keys select the edges of a history that has such writes.
+
 ## Entity inventory
 
 Ask `entities()` on an observer-bound Optic to read admitted entity occurrences. Each `EntityAdmission` carries the occurrence ID, subject, initial properties, origin and deterministic ordering key. `page(PageSize.of(n))` limits the number of admissions returned by one read. Each writer tally and admission index record costs one record and one unit of work when fetched. The byte budget covers the complete canonical admission, including its occurrence ID, representation, initial properties, origin and ordering key. An admission with empty initial properties still costs bytes. A resume can narrow the page grant and cannot exceed the first grant's remaining budget. For an empty inventory, the page yields no admissions and its completed receipt has `CompleteCoverage`.
