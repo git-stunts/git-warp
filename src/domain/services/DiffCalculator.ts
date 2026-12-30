@@ -1,10 +1,10 @@
 /**
- * DiffCalculator — computes alive-ness transitions and dot reverse
- * indices for an ORSet/state pair.
+ * DiffCalculator — computes alive-ness transitions for an
+ * ORSet/state pair, and finds the elements that hold a listed dot.
  *
  * Pure helpers — no state mutation. Used by the reducer's
  * applyWithDiff path and by ReceiptBuilder's *Remove outcome paths
- * (which share the same reverse-index walk).
+ * (which share the same walk).
  *
  * The class exposes only static methods, so there is no instance state
  * or constructor-time freeze contract to satisfy here.
@@ -17,50 +17,43 @@ import type WarpState from './state/WarpState.ts';
 import type { MutablePatchDiff } from '../types/PatchDiff.ts';
 import { decodeEdgeKey } from './KeyCodec.ts';
 
+function holdsOneOf(dots: ReadonlySet<string>, targets: ReadonlySet<string>): boolean {
+  for (const encodedDot of dots) {
+    if (targets.has(encodedDot)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export default class DiffCalculator {
   /**
-   * Builds a reverse map from encoded dot → element ID.
-   *
-   * Only includes mappings for dots in `targetDots`, so callers can
-   * early-terminate the inner loop once every target is accounted for.
+   * Yields each element that holds at least one of `observedDots` live, that
+   * is, each element that a remove of these dots can end. Stored history can
+   * hold one dot on several elements (#1022), so the walk reads every entry.
+   * It reads none when each listed dot is tombstoned already.
    */
-  static buildDotToElement(
+  static *holdersOfLiveDots(
     orset: ORSet,
-    targetDots: ReadonlySet<string>,
-  ): Map<string, string> {
-    const dotToElement = new Map<string, string>();
-    let remaining = targetDots.size;
+    observedDots: Iterable<string>,
+  ): IterableIterator<string> {
+    const liveDots = new Set([...observedDots].filter((dot) => !orset.isTombstoned(dot)));
+    if (liveDots.size === 0) {
+      return;
+    }
     for (const [element, dots] of orset.entriesIter()) {
-      if (remaining === 0) { break; }
-      for (const d of dots) {
-        if (targetDots.has(d)) {
-          dotToElement.set(d, element);
-          remaining--;
-          if (remaining === 0) { break; }
-        }
+      if (holdsOneOf(dots, liveDots)) {
+        yield element;
       }
     }
-    return dotToElement;
   }
 
-  /**
-   * Collects the set of currently-alive elements that own at least one
-   * of `observedDots`. Uses `buildDotToElement` for an O(total_dots +
-   * |observedDots|) walk instead of O(N * |observedDots|).
-   */
+  /** The elements that a remove of `observedDots` can end, collected before the remove. */
   static aliveElementsForDots(
     orset: ORSet,
     observedDots: ReadonlySet<string>,
   ): Set<string> {
-    const result = new Set<string>();
-    const dotToElement = DiffCalculator.buildDotToElement(orset, observedDots);
-    for (const d of observedDots) {
-      const element = dotToElement.get(d);
-      if (element !== undefined && !result.has(element) && orset.contains(element)) {
-        result.add(element);
-      }
-    }
-    return result;
+    return new Set(DiffCalculator.holdersOfLiveDots(orset, observedDots));
   }
 
   /**

@@ -167,6 +167,35 @@ export default class TrieCursor {
     yield* this.#scanElementStatesBelow([]);
   }
 
+  /**
+   * Reads the entries of every leaf for a caller that needs no page
+   * afterwards. It releases each clean page when it leaves it, so it adds at
+   * most the pages of one path to those already in memory (#1655).
+   */
+  async *drainElementStates(): AsyncIterable<ORSetElementState> {
+    for await (const { leaf } of this.#drainLeaves()) {
+      yield* elementStatesOf(leaf);
+    }
+  }
+
+  /**
+   * Tombstones the observed dots under every element that holds them. It
+   * yields, after each leaf that it changes, the elements of that leaf that
+   * this leaves without a live dot. It releases clean pages as
+   * `drainElementStates` does. The caller can flush the dirty pages and
+   * `rebase` the cursor on the result between two steps, because a tombstone
+   * never moves an entry (#1655).
+   */
+  async *tombstoneLeaves(observedDots: ReadonlySet<string>): AsyncIterable<readonly string[]> {
+    for await (const { path, leaf } of this.#drainLeaves()) {
+      const next = rewriteLeafWithTombstones(leaf, observedDots);
+      if (next !== null) {
+        this.#markLoadedLeafMutation(path, new TrieLeaf(next, this.#geometry));
+        yield elementsEmptiedBy(leaf, next);
+      }
+    }
+  }
+
   snapshot(): DirtyPageSet {
     return new DirtyPageSet({
       rootOid: this.#initialRootOid,
@@ -178,6 +207,11 @@ export default class TrieCursor {
 
   dirtyPageCount(): number {
     return this.#dirtyLeaves.size + this.#dirtyBranches.size;
+  }
+
+  /** Pages in memory: the dirty pages, and the clean pages read since the last rebase. */
+  residentPageCount(): number {
+    return this.#workingLeaves.size + this.#workingBranches.size;
   }
 
   /**
@@ -758,9 +792,7 @@ export default class TrieCursor {
   ): AsyncIterable<ORSetElementState> {
     const leaf = this.#leafAt(path);
     if (leaf !== null) {
-      for (const entry of leaf.entries()) {
-        yield elementStateOfEntry(entry);
-      }
+      yield* elementStatesOf(leaf);
       return;
     }
     const branch = this.#branchAt(path);
@@ -783,6 +815,57 @@ export default class TrieCursor {
       await this.#ensureChildLoaded(path, nibble, childOid);
       yield* this.#scanElementStatesBelow([...path, nibble]);
     }
+  }
+
+  // -- leaf walk that releases clean pages (#1655) ------------------------------
+
+  async *#drainLeaves(): AsyncIterable<LocatedLeaf> {
+    await this.#loadRootIfNeeded();
+    if (this.#hasRoot()) {
+      yield* this.#drainLeavesBelow([]);
+    }
+  }
+
+  async *#drainLeavesBelow(path: readonly number[]): AsyncIterable<LocatedLeaf> {
+    const nibbles = [...this.#requireBranchAt(path).entries().keys()].sort((a, b) => a - b);
+    for (const nibble of nibbles) {
+      const childPath = [...path, nibble];
+      await this.#loadPath(childPath);
+      const leaf = this.#leafAt(childPath);
+      if (leaf === null) {
+        yield* this.#drainLeavesBelow(childPath);
+      } else {
+        yield { path: childPath, leaf };
+      }
+      this.#releaseCleanPage(childPath);
+    }
+  }
+
+  /** Loads each page on the path that is not in memory: a rebase drops them all. */
+  async #loadPath(path: readonly number[]): Promise<void> {
+    await this.#loadRootIfNeeded();
+    for (const [depth, nibble] of path.entries()) {
+      const parentPath = path.slice(0, depth);
+      const childOid = this.#requireBranchAt(parentPath).get(nibble);
+      if (childOid === undefined) {
+        throw new TrieCursorError(
+          `TrieCursor lost path=${encodeDirtyPath(path)} during a leaf walk`,
+          { code: "E_TRIE_CURSOR_STRUCTURE", context: { path: encodeDirtyPath(path) } },
+        );
+      }
+      await this.#ensureChildLoaded(parentPath, nibble, childOid);
+    }
+  }
+
+  /** Drops a page that a later read can load again. Its parent holds the stored OID. */
+  #releaseCleanPage(path: readonly number[]): void {
+    const key = encodeDirtyPath(path);
+    if (this.#dirtyLeaves.has(key) || this.#dirtyBranches.has(key)) {
+      return;
+    }
+    this.#workingLeaves.delete(key);
+    this.#workingBranches.delete(key);
+    this.#cleanChildren.delete(key);
   }
 }
 
@@ -860,6 +943,18 @@ function* liveElementsOf(leaf: TrieLeaf): Iterable<string> {
   }
 }
 
+function* elementStatesOf(leaf: TrieLeaf): Iterable<ORSetElementState> {
+  for (const entry of leaf.entries()) {
+    yield elementStateOfEntry(entry);
+  }
+}
+
+/** The elements whose last live dot the rewrite of the leaf tombstoned. */
+function elementsEmptiedBy(before: TrieLeaf, after: readonly TrieLeafEntry[]): readonly string[] {
+  const live = new Set(liveElementsOf(before));
+  return after.filter((entry) => entry.dots.size === 0 && live.has(entry.element)).map((entry) => entry.element);
+}
+
 function elementStateOfEntry(entry: TrieLeafEntry): ORSetElementState {
   return new ORSetElementState({
     element: entry.element,
@@ -879,6 +974,11 @@ type LocatedEntry = Readonly<{
   entry: TrieLeafEntry;
   leaf: TrieLeaf;
   path: readonly number[];
+}>;
+
+type LocatedLeaf = Readonly<{
+  path: readonly number[];
+  leaf: TrieLeaf;
 }>;
 
 type LookupTarget = Readonly<{
