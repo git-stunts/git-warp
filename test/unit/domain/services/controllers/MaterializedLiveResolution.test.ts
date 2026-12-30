@@ -74,6 +74,7 @@ function materializationHandle(suffix: string): MaterializationHandle {
     }),
     roots: partialRoots(),
     stateHash: null,
+    holdsOwnedFacts: false,
     retention: new StorageRetentionWitness({
       handle: bundle,
       policy: 'evictable',

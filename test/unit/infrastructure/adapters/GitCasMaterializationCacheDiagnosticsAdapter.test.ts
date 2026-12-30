@@ -3,6 +3,7 @@ import { PageHandle } from '@git-stunts/git-cas';
 import { describe, expect, it } from 'vitest';
 import MaterializationCoordinate
   from '../../../../src/domain/materialization/MaterializationCoordinate.ts';
+import MaterializationOwnedReferenceMark from '../../../../src/domain/materialization/MaterializationOwnedReferenceMark.ts';
 import MaterializationRoot
   from '../../../../src/domain/materialization/MaterializationRoot.ts';
 import MaterializationRoots
@@ -42,6 +43,7 @@ describe('GitCasMaterializationCacheDiagnosticsAdapter', () => {
       coordinate: exactCoordinate(),
       roots: await createRoots(harness.cas),
       stateHash: 'state-hash',
+      ownedReferences: MaterializationOwnedReferenceMark.NONE,
     });
 
     const report = await harness.diagnostics.inspectCache();
@@ -81,11 +83,13 @@ describe('GitCasMaterializationCacheDiagnosticsAdapter', () => {
       coordinate: exactCoordinate(),
       roots: await createRoots(cas),
       stateHash: 'events-state',
+      ownedReferences: MaterializationOwnedReferenceMark.NONE,
     });
     await archive.store.retain({
       coordinate: exactCoordinate(),
       roots: await createRoots(cas),
       stateHash: 'archive-state',
+      ownedReferences: MaterializationOwnedReferenceMark.NONE,
     });
     const missingPage = new PageHandle({
       oid: 'f'.repeat(40),
@@ -126,6 +130,7 @@ describe('GitCasMaterializationCacheDiagnosticsAdapter', () => {
       coordinate: exactCoordinate(),
       roots: await createRoots(harness.cas),
       stateHash: 'state-hash',
+      ownedReferences: MaterializationOwnedReferenceMark.NONE,
     });
     const cache = await harness.cas.caches.open({ namespace: CACHE_NAMESPACE });
     const [key] = harness.cas.readCacheKeys(CACHE_NAMESPACE);
@@ -181,6 +186,7 @@ describe('GitCasMaterializationCacheDiagnosticsAdapter', () => {
       coordinate: exactCoordinate(),
       roots: await createRoots(harness.cas),
       stateHash: 'state-hash',
+      ownedReferences: MaterializationOwnedReferenceMark.NONE,
     });
     const facade = withCache(harness.cas, (cache) => Object.freeze({
       ...cache,
@@ -230,6 +236,7 @@ describe('GitCasMaterializationCacheDiagnosticsAdapter', () => {
       coordinate: exactCoordinate(),
       roots: await createRoots(harness.cas),
       stateHash: 'state-hash',
+      ownedReferences: MaterializationOwnedReferenceMark.NONE,
     });
     replaceDescriptorBytes(
       harness.cas,
@@ -392,6 +399,7 @@ function descriptor(
 ): object {
   return {
     schemaVersion: 8,
+    ownedReferences: 'none',
     basisAdmissionEpoch: DERIVED_BASIS_ADMISSION_EPOCH,
     laneName: 'events',
     stateHash: 'state-hash',

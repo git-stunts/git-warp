@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { WorkspaceCompoundScope } from '@git-stunts/git-cas';
 import MaterializationCoordinate from '../../../../src/domain/materialization/MaterializationCoordinate.ts';
+import MaterializationOwnedReferenceMark from '../../../../src/domain/materialization/MaterializationOwnedReferenceMark.ts';
 import MaterializationRoot from '../../../../src/domain/materialization/MaterializationRoot.ts';
 import MaterializationRoots from '../../../../src/domain/materialization/MaterializationRoots.ts';
 import { ProvenanceIndex } from '../../../../src/domain/services/provenance/ProvenanceIndex.ts';
@@ -36,7 +37,7 @@ describe('GitCasMaterializationStoreAdapter lifecycle', () => {
       code: 'E_MATERIALIZATION_STORAGE',
       message: expect.stringContaining('adapter is closed'),
     });
-    await expect(harness.adapter.retain({ coordinate, roots, stateHash: 'closed' }))
+    await expect(harness.adapter.retain({ coordinate, roots, stateHash: 'closed', ownedReferences: MaterializationOwnedReferenceMark.NONE }))
       .rejects.toMatchObject({
         code: 'E_MATERIALIZATION_STORAGE',
         message: expect.stringContaining('adapter is closed'),
@@ -76,11 +77,11 @@ describe('GitCasMaterializationStoreAdapter lifecycle', () => {
     const { adapter, cas } = await createHarness();
     const coordinate = exactCoordinate();
     const roots = await createRoots(cas);
-    const original = await adapter.retain({ coordinate, roots, stateHash: 'original-state' });
+    const original = await adapter.retain({ coordinate, roots, stateHash: 'original-state', ownedReferences: MaterializationOwnedReferenceMark.NONE });
     const workspace = await adapter.openRebuildWorkspace(coordinate);
 
     try {
-      const staged = await workspace.promote({ coordinate, roots, stateHash: 'verified-state' });
+      const staged = await workspace.promote({ coordinate, roots, stateHash: 'verified-state', ownedReferences: MaterializationOwnedReferenceMark.NONE });
       expect(staged.bundle.equals(original.bundle)).toBe(false);
       expect(staged.retention.root.kind).toBe('root-set');
       const cached = await adapter.acquireExact(coordinate);
@@ -179,6 +180,7 @@ describe('GitCasMaterializationStoreAdapter lifecycle', () => {
       coordinate: exactCoordinate(),
       roots,
       stateHash: 'state-hash',
+      ownedReferences: MaterializationOwnedReferenceMark.NONE,
     })).rejects.toMatchObject({
       errors: [promotionFailure, releaseFailure],
     });
@@ -210,6 +212,7 @@ describe('GitCasMaterializationStoreAdapter lifecycle', () => {
       coordinate: exactCoordinate(),
       roots: await createRoots(harness.cas),
       stateHash: 'state-hash',
+      ownedReferences: MaterializationOwnedReferenceMark.NONE,
     })).rejects.toMatchObject({
       code: 'E_MATERIALIZATION_STORAGE',
       message: expect.stringContaining('omitted the descriptor page'),
@@ -224,6 +227,7 @@ describe('GitCasMaterializationStoreAdapter lifecycle', () => {
       coordinate: exactCoordinate(),
       roots: await createRoots(harness.cas),
       stateHash: 'state-hash',
+      ownedReferences: MaterializationOwnedReferenceMark.NONE,
     })).rejects.toMatchObject({
       code: 'E_MATERIALIZATION_STORAGE',
       message: expect.stringContaining('wrong descriptor page count'),
@@ -238,6 +242,7 @@ describe('GitCasMaterializationStoreAdapter lifecycle', () => {
       coordinate: exactCoordinate(),
       roots: await createRoots(harness.cas),
       stateHash: 'state-hash',
+      ownedReferences: MaterializationOwnedReferenceMark.NONE,
       provenanceSupport: ProvenanceIndex.empty(),
     })).rejects.toMatchObject({
       code: 'E_MATERIALIZATION_STORAGE',
@@ -253,6 +258,7 @@ describe('GitCasMaterializationStoreAdapter lifecycle', () => {
       coordinate: exactCoordinate(),
       roots: await createRoots(harness.cas),
       stateHash: 'state-hash',
+      ownedReferences: MaterializationOwnedReferenceMark.NONE,
     })).rejects.toMatchObject({
       code: 'E_MATERIALIZATION_STORAGE',
       message: expect.stringContaining('omitted the materialization bundle'),
@@ -267,6 +273,7 @@ describe('GitCasMaterializationStoreAdapter lifecycle', () => {
       coordinate: exactCoordinate(),
       roots: await createRoots(harness.cas),
       stateHash: 'state-hash',
+      ownedReferences: MaterializationOwnedReferenceMark.NONE,
     })).rejects.toMatchObject({
       code: 'E_MATERIALIZATION_STORAGE',
       message: expect.stringContaining('wrong materialization bundle count'),
