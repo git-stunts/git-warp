@@ -87,8 +87,8 @@ describe('Docker test image layer cache', () => {
     expect(runner).toContain('compose+=(--file "$ROOT/docker/docker-compose.system-stage.yml")');
     // The tree is ready, and its build has passed, before the test container commits and tests it.
     expect(runner).toContain('\n    prepare_tree &\n    preparation_pid=$!\n');
-    expect(runner).toContain('\n  install_dependencies "$preparation"\n  build_source "$preparation"\n');
-    expect(runner).toContain('\n    wait "$preparation_pid"\n    docker rm --force "$preparation" >/dev/null\n    commit_source\n');
+    expect(runner).toContain('\n    install_dependencies "$preparation"\n');
+    expect(runner).toContain('\n    wait "$preparation_pid"\n    commit_source\n');
     expect(override).toMatch(/\n {6}target: system\n/u);
     expect(dockerfile).toContain('\nFROM node:22-slim AS system\n');
     expect(dockerfile).toContain('\nFROM system AS deps\n');
@@ -97,6 +97,22 @@ describe('Docker test image layer cache', () => {
       expect(dockerfile).toContain(`\nRUN ${command}\n`);
       expect(runner).toMatch(new RegExp(`\\n {4}${command}(?: --prefer-offline --no-audit --no-fund| &)?\\n`, 'u'));
     }
+  });
+
+  // Oracle: git-stunts/git-warp#1662. An archive of other dependencies must never reach a test container, so
+  // the key names each file that install_dependencies reads. One job writes the archive, the others read it.
+  it('restores the installed dependencies under a key of every file that decides them', () => {
+    const runner = repositoryText('scripts/RunDockerTestContainer.sh');
+    const inputs = /\nDEPS_FILES=\(\n([^)]*)\)\n/u.exec(runner)?.[1]?.trim().split(/\s+/u) ?? [];
+    const steps = repositoryText(CI_WORKFLOW).split(/\n {6}- /u).filter((step) => step.includes('path: .test-container/dependencies.tar.zst\n'));
+    const keys = steps.map((step) => /\n {10}key: (.+)(?:\n|$)/u.exec(step)?.[1] ?? '');
+
+    expect(inputs.length).toBeGreaterThan(0);
+    expect(steps.map((step) => /uses: (actions\/cache\/\w+)@/u.exec(step)?.[1]))
+      .toEqual(['actions/cache/restore', 'actions/cache/restore', 'actions/cache/restore', 'actions/cache/save']);
+    expect(new Set(keys).size).toBe(1);
+    for (const input of [...inputs, 'patches/**', 'scripts/RunDockerTestContainer.sh']) expect(keys[0]).toContain(`'${input}'`);
+    expect(steps.at(-1)).toContain("if: ${{ steps.plan.outputs.mode != 'docs' && matrix.shard == 1 && steps.dependencies.outputs.cache-hit != 'true' }}\n");
   });
 
   // Oracle: the last 30 pull_request runs of CI on 2026-12-22. The post step of

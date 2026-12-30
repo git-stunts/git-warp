@@ -251,19 +251,29 @@ commit_source() {
 EOF
 }
 
+# The installed dependencies of a test container. CI restores this file from the Actions cache; its
+# key names each input of install_dependencies.
+DEPENDENCIES_ARCHIVE="$ROOT/.test-container/dependencies.tar.zst"
+
 # Installs and builds in the volume that becomes /app of the test container. This needs only
-# Node.js, so it does not wait for the image with the system tools. The volume is in memory,
-# because Docker unpacks that image to the disk at the same time. It is empty again when no
-# container holds it, so this container stays until the test container has started.
+# Node.js, so it does not wait for the image with the system tools.
 prepare_tree() {
   local cache=()
   # setup-node restored the npm download cache of the hosted runner. It holds published packages only.
   if [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted && -d "$HOME/.npm" ]]; then cache=(--volume "$HOME/.npm:/root/.npm"); fi
-  docker volume create --driver local --opt type=tmpfs --opt device=tmpfs --opt "o=size=$TREE_VOLUME_SIZE" "$project-app" >/dev/null
   docker run --detach --init --name "$preparation" --volume "$project-app:/app" ${cache[@]+"${cache[@]}"} --workdir /app \
     --env GIT_STUNTS_DOCKER=1 --env PUPPETEER_SKIP_DOWNLOAD=true node:22-slim sleep infinity >/dev/null
-  install_dependencies "$preparation"
+  if [[ -s "$DEPENDENCIES_ARCHIVE" ]]; then
+    zstd --decompress --stdout "$DEPENDENCIES_ARCHIVE" | docker exec -i "$preparation" tar -C /app -xf -
+  else
+    install_dependencies "$preparation"
+    if [[ "${GIT_WARP_DOCKER_SAVE_DEPENDENCIES:-0}" == 1 ]]; then
+      mkdir -p "$(dirname "$DEPENDENCIES_ARCHIVE")"
+      docker exec "$preparation" tar -C /app -cf - . | zstd --threads=0 --quiet --force -o "$DEPENDENCIES_ARCHIVE"
+    fi
+  fi
   build_source "$preparation"
+  docker rm --force "$preparation" >/dev/null
 }
 
 ensure_deps_image() {
@@ -307,7 +317,6 @@ if [[ "${GIT_WARP_DOCKER_GHA_CACHE:-0}" == 1 ]]; then
   # builds beside the image build, and Docker packs none of the result into image layers.
   mounts=()
   orchestration_started=1
-  readonly TREE_VOLUME_SIZE=4g
   if [[ "${GIT_WARP_DOCKER_SINGLE_RUN:-0}" == 1 ]]; then
     compose+=(--file "$ROOT/docker/docker-compose.system-stage.yml")
     mounts=(--volume "$project-app:/app")
@@ -320,7 +329,6 @@ if [[ "${GIT_WARP_DOCKER_GHA_CACHE:-0}" == 1 ]]; then
   created=1
   if [[ -n "$preparation_pid" ]]; then
     wait "$preparation_pid"
-    docker rm --force "$preparation" >/dev/null
     commit_source
   fi
 else

@@ -595,7 +595,7 @@ The goal is less than 5 minutes from the start of a run to its last required che
 
 - No long test job waits for the `changes` job. The short jobs `test-bun` and `test-deno` do, so that the long jobs get the first free runners. Each test job runs `.github/actions/plan-ci-tests` first and leaves out its work when the change is docs-only. A failed plan fails the job. `test-node (22)` and `coverage-threshold` read the plan of `changes`.
 - The coverage and integration shards are planned from measured file times. [Coverage runs and threshold updates](coverage.md#measure-the-test-weights-again) tells how to measure again.
-- A job that starts one test container builds only the system tools as an image. A second container installs the dependencies and builds the source at the same time, in a volume in memory that becomes `/app` of the test container. Docker takes longer to pack them into image layers.
+- A job that starts one test container builds only the system tools as an image. A second container installs the dependencies and builds the source at the same time, in a volume that becomes `/app` of the test container. Docker takes longer to pack them into image layers. The installed dependencies come from an archive in the Actions cache; `coverage-shard (1)` writes a new one when an input of the installation changes.
 - `coverage-threshold` merges the reports without the test image, because it runs no test.
 - `npm run build` emits the JavaScript and the declarations at the same time. The declaration pass checks the types.
 

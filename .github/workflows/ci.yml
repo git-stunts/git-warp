@@ -346,6 +346,13 @@ jobs:
       - name: Expose the Actions cache to Docker builds
         if: ${{ steps.plan.outputs.mode != 'docs' }}
         uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
+      - name: Restore the installed dependencies of the test container
+        id: dependencies
+        if: ${{ steps.plan.outputs.mode != 'docs' }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .test-container/dependencies.tar.zst
+          key: test-container-node22-${{ runner.os }}-${{ hashFiles('docker/Dockerfile.node22-slim', 'package.json', 'package-lock.json', 'patches/**', 'scripts/RunDockerTestContainer.sh', 'scripts/TrailerCodecDeclarationInstaller.ts', 'scripts/setup-hooks.ts', 'test/fixtures/v20-reader/package.json', 'test/fixtures/v20-reader/package-lock.json') }}
       - name: Integration tests, shard ${{ matrix.shard }} of 5
         if: ${{ steps.plan.outputs.mode != 'docs' }}
         run: npm run test:integration:shard -- ${{ matrix.shard }}/5
@@ -382,6 +389,13 @@ jobs:
       - name: Expose the Actions cache to Docker builds
         if: ${{ steps.plan.outputs.mode != 'docs' }}
         uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
+      - name: Restore the installed dependencies of the test container
+        id: dependencies
+        if: ${{ steps.plan.outputs.mode != 'docs' }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .test-container/dependencies.tar.zst
+          key: test-container-node22-${{ runner.os }}-${{ hashFiles('docker/Dockerfile.node22-slim', 'package.json', 'package-lock.json', 'patches/**', 'scripts/RunDockerTestContainer.sh', 'scripts/TrailerCodecDeclarationInstaller.ts', 'scripts/setup-hooks.ts', 'test/fixtures/v20-reader/package.json', 'test/fixtures/v20-reader/package-lock.json') }}
       - name: Neighbor-provider contract, pipe-sensitive attachment integration test, then BATS
         if: ${{ steps.plan.outputs.mode != 'docs' }}
         run: npm run test:integration:attachment-bats
@@ -510,8 +524,17 @@ jobs:
       - name: Expose the Actions cache to Docker builds
         if: ${{ steps.plan.outputs.mode != 'docs' }}
         uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
+      - name: Restore the installed dependencies of the test container
+        id: dependencies
+        if: ${{ steps.plan.outputs.mode != 'docs' }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .test-container/dependencies.tar.zst
+          key: test-container-node22-${{ runner.os }}-${{ hashFiles('docker/Dockerfile.node22-slim', 'package.json', 'package-lock.json', 'patches/**', 'scripts/RunDockerTestContainer.sh', 'scripts/TrailerCodecDeclarationInstaller.ts', 'scripts/setup-hooks.ts', 'test/fixtures/v20-reader/package.json', 'test/fixtures/v20-reader/package-lock.json') }}
       - name: 'Gate 9a: Unit tests with coverage, shard ${{ matrix.shard }} of 10'
         if: ${{ steps.plan.outputs.mode != 'docs' }}
+        env:
+          GIT_WARP_DOCKER_SAVE_DEPENDENCIES: ${{ matrix.shard == 1 && '1' || '0' }}
         run: npm run test:coverage:shard -- ${{ matrix.shard }}/10
       - name: Hand the shard report to coverage-threshold
         if: ${{ steps.plan.outputs.mode != 'docs' }}
@@ -522,6 +545,13 @@ jobs:
           if-no-files-found: error
           overwrite: true
           retention-days: 1
+      # Shard 1 writes the archive once for each set of dependencies; every lane reads it.
+      - name: Keep the installed dependencies for the next runs
+        if: ${{ steps.plan.outputs.mode != 'docs' && matrix.shard == 1 && steps.dependencies.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .test-container/dependencies.tar.zst
+          key: test-container-node22-${{ runner.os }}-${{ hashFiles('docker/Dockerfile.node22-slim', 'package.json', 'package-lock.json', 'patches/**', 'scripts/RunDockerTestContainer.sh', 'scripts/TrailerCodecDeclarationInstaller.ts', 'scripts/setup-hooks.ts', 'test/fixtures/v20-reader/package.json', 'test/fixtures/v20-reader/package-lock.json') }}
 
   coverage-threshold:
     needs: [changes, coverage-shard]

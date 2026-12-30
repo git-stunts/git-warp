@@ -253,7 +253,8 @@ describe('CI Node test lanes', () => {
     expect(steps[plan]).toContain('        id: plan\n');
     expect(steps[plan]).not.toContain('if:');
     expect(steps.length).toBeGreaterThan(plan + 1);
-    for (const step of steps.slice(plan + 1)) {
+    // The archive of the dependencies is not a check: its step has a condition of its own.
+    for (const step of steps.slice(plan + 1).filter((each) => !each.includes('uses: actions/cache/save@'))) {
       expect(step).toContain("        if: ${{ steps.plan.outputs.mode != 'docs' }}\n");
     }
   });
