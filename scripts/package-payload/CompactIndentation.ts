@@ -12,10 +12,15 @@ const EMITTED_WIDTH = 4;
  * function. A line that starts inside a literal keeps all of its bytes.
  */
 export function compactIndentation(source: string): string {
-  const literalLines = linesInsideLiterals(source);
-  return source.split('\n').map((line, index) => literalLines.has(index)
-    ? line
-    : line.replace(EMITTED_LEVELS, (indentation) => ' '.repeat(indentation.length / EMITTED_WIDTH))).join('\n');
+  const file = ts.createSourceFile('emitted.js', source, ts.ScriptTarget.ESNext, true, ts.ScriptKind.JS);
+  const literalLines = linesInsideLiterals(file);
+  // The line starts of the compiler, which also ends a line at a lone CR, U+2028 and U+2029.
+  return file.getLineStarts().map((start, index, starts) => {
+    const line = source.slice(start, starts[index + 1]);
+    return literalLines.has(index)
+      ? line
+      : line.replace(EMITTED_LEVELS, (indentation) => ' '.repeat(indentation.length / EMITTED_WIDTH));
+  }).join('');
 }
 
 /** Compacts every JavaScript file below a build output directory. */
@@ -25,8 +30,7 @@ export default function compactPackageIndentation(directory: string): void {
   }
 }
 
-function linesInsideLiterals(source: string): ReadonlySet<number> {
-  const file = ts.createSourceFile('emitted.js', source, ts.ScriptTarget.ESNext, true, ts.ScriptKind.JS);
+function linesInsideLiterals(file: ts.SourceFile): ReadonlySet<number> {
   const lines = new Set<number>();
   const visit = (node: ts.Node): void => {
     if (ts.isLiteralExpression(node) || ts.isTemplateHead(node) || ts.isTemplateMiddleOrTemplateTail(node)) {
