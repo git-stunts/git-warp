@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { assert, describe, expect, it, vi } from 'vitest';
 
 import WarpError from '../../../../src/domain/errors/WarpError.ts';
 import { textEncode } from '../../../../src/domain/utils/bytes.ts';
@@ -202,7 +202,7 @@ it.each([null, ''])('takes a listed writer ref that answers %j as no patch evide
     const refusal: unknown = await new SubstrateVersionGate(history, DEFAULT_COMMIT_MESSAGE_CODEC).ensure('events')
       .catch((error: unknown) => error);
     expect(showNode).not.toHaveBeenCalled();
-    if (!(refusal instanceof WarpError)) { throw new Error('expected a typed refusal'); }
+    assert.instanceOf(refusal, WarpError, 'expected a typed refusal');
     return refusal;
   };
 

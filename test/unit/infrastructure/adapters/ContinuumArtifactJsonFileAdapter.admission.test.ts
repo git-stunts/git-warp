@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { assert, describe, expect, it } from 'vitest';
 import { fileURLToPath } from 'node:url';
 
 import {
@@ -97,7 +97,7 @@ describe('ContinuumArtifactJsonFileAdapter admission', () => {
 
     // @ts-expect-error the outcome may be a refusal, so it is not a descriptor before an instanceof check
     expect(kindOf(admission)).toBe('continuum.family.fixture');
-    if (admission instanceof ContinuumArtifactAuthorityError) { throw admission; }
+    assert.notInstanceOf(admission, ContinuumArtifactAuthorityError, 'expected an admitted descriptor');
     expect(kindOf(admission)).toBe('continuum.family.fixture');
   });
 

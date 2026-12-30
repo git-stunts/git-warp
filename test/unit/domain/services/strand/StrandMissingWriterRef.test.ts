@@ -77,4 +77,18 @@ describe.each([
     expect((await history.getNodeInfo(strandSha)).parents).toEqual([]);
     expect((await history.getNodeInfo(laneSha)).parents).toEqual([]);
   });
+
+  it('commits the second strand patch and the second lane patch onto the first', async () => {
+    const { history, graph } = await open();
+    await graph.createStrand({ name: 'draft' });
+    const firstStrandSha = await graph.patchStrand('draft', (patch) => { patch.addNode('node:strand-1'); });
+    const firstLaneSha = await (await graph.createPatch()).addNode('node:lane-1').commit();
+
+    const strandSha = await graph.patchStrand('draft', (patch) => { patch.addNode('node:strand-2'); });
+    const laneSha = await (await graph.createPatch()).addNode('node:lane-2').commit();
+
+    expect((await history.getNodeInfo(strandSha)).parents).toEqual([firstStrandSha]);
+    expect((await history.getNodeInfo(laneSha)).parents).toEqual([firstLaneSha]);
+    expect((await graph.getStrand('draft'))?.overlay).toMatchObject({ headPatchSha: strandSha, patchCount: 2 });
+  });
 });
