@@ -67,6 +67,8 @@ export default class StateSession {
   readonly #edgeAlive: ShadowTrieORSet;
   readonly #workspace: MaterializationWorkspacePort | null;
   readonly #maxDirtyPages: number;
+  /** Nodes that a settle ended before its edges failed; the next settle reports them (#1664). */
+  readonly #endedNodes: string[] = [];
   #workspaceCheckpointPending = false;
   #closePrepared = false;
   #closed = false;
@@ -322,9 +324,9 @@ export default class StateSession {
   /** Settles both tries before the dirty pages of the final flush are counted. */
   async #settle(): Promise<SettledRemovals> {
     const checkpoint = async (): Promise<void> => { await this.#checkpointIfNeeded(); };
-    const nodes = await this.#nodeAlive.settle(checkpoint);
+    this.#endedNodes.push(...await this.#nodeAlive.settle(checkpoint));
     const edges = await this.#edgeAlive.settle(checkpoint);
-    return Object.freeze({ nodes, edges });
+    return Object.freeze({ nodes: this.#endedNodes.splice(0), edges });
   }
 
   async #settleWithoutCheckpoint(): Promise<void> {
