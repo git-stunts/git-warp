@@ -5,6 +5,7 @@ import InvalidWriterRefNamespaceError, {
 } from '../../../../src/domain/errors/InvalidWriterRefNamespaceError.ts';
 import PersistenceError from '../../../../src/domain/errors/PersistenceError.ts';
 import { E_RECOVERY_BUDGET_EXHAUSTED } from '../../../../src/domain/errors/RecoveryBudgetError.ts';
+import SchemaUnsupportedError from '../../../../src/domain/errors/SchemaUnsupportedError.ts';
 import SyncError from '../../../../src/domain/errors/SyncError.ts';
 import ConeWriterDivergedObstruction from '../../../../src/domain/services/cone/ConeWriterDivergedObstruction.ts';
 import ConeWriterPatches from '../../../../src/domain/services/cone/ConeWriterPatches.ts';
@@ -319,6 +320,14 @@ describe('GitConePatchFeedAdapter direct recovery', () => {
     if (source === 'commit') vi.spyOn(history, 'getNodeInfo').mockRejectedValueOnce(new Error('Missing commit'));
     else vi.spyOn(journal, 'readPatch').mockRejectedValueOnce(new Error('Missing payload'));
     expect(await feed.patchAt(LANE, new EventId(1, 'w1', first, 0))).toMatchObject({ reason: 'unavailable' });
+  });
+
+  it('passes the refusal of a retired patch through, and does not call the patch unavailable (#1433)', async () => {
+    const { history, feed, append } = fixture();
+    const first = await append('w1', 1, null);
+    const node = await history.getNodeInfo(first);
+    vi.spyOn(history, 'getNodeInfo').mockResolvedValueOnce({ ...node, message: node.message.replace('eg-schema: 2', 'eg-schema: 1') });
+    await expect(feed.patchAt(LANE, new EventId(1, 'w1', first, 0))).rejects.toBeInstanceOf(SchemaUnsupportedError);
   });
 
   it('verifies first-parent writer-chain ancestry without decoding patch payloads and fails closed on divergence or unreadable history', async () => {

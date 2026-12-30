@@ -26,7 +26,12 @@ export type PublishedPatch = Readonly<{
   retention: StorageRetentionWitness;
 }>;
 
-/** Semantic persistence boundary for causal patch history. */
+/**
+ * Semantic persistence boundary for causal patch history.
+ *
+ * Every read refuses a patch whose commit names the retired schema with
+ * `SchemaUnsupportedError`, before it reads the payload (#1433).
+ */
 export default abstract class PatchJournalPort {
   /** Stages, bundles, and causally publishes one patch plus its attachments. */
   abstract appendPatch(_request: AppendPatchRequest): Promise<PublishedPatch>;

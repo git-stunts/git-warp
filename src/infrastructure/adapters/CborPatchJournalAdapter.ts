@@ -28,6 +28,7 @@ import { collectAsyncIterable } from '../../domain/utils/streamUtils.ts';
 import { requireAdapterDependency } from './AdapterDependencyGuard.ts';
 import { readGitCasErrorCode } from './GitCasErrorCode.ts';
 import { requireNonEmptyString } from '../../domain/utils/scalarValidation.ts';
+import requireReplayablePatch from '../../domain/services/requireReplayablePatch.ts';
 import { hydratePatchAtDecodeBoundary } from './PatchHydrationAdapter.ts';
 
 type CommitInfo = {
@@ -138,6 +139,7 @@ export class CborPatchJournalAdapter extends PatchJournalPort {
   }
 
   override async readPatch(message: PatchCommitMessage): Promise<Patch> {
+    requireReplayablePatch(message);
     return await this.#decodePatch(message, this.#graph);
   }
 
@@ -164,7 +166,7 @@ export class CborPatchJournalAdapter extends PatchJournalPort {
         if (adapter.#commitMessageCodec.detectKind(node.message) !== 'patch') {
           break;
         }
-        const message = adapter.#commitMessageCodec.decodePatch(node.message);
+        const message = adapter.#replayableMessage(node.message);
         requirePatchMessageIdentity(message, adapter.#graph, writerId);
         stack.push({ sha: current, message });
         current = node.parents[0] ?? null;
@@ -197,7 +199,7 @@ export class CborPatchJournalAdapter extends PatchJournalPort {
             { code: 'E_SYNC_PATCH_HISTORY', context: { writerId } },
           );
         }
-        const message = adapter.#commitMessageCodec.decodePatch(node.message);
+        const message = adapter.#replayableMessage(node.message);
         requirePatchMessageIdentity(message, adapter.#graph, writerId);
         yield await adapter.#historyEntry(current, message, writerId);
         current = node.parents[0] ?? null;
@@ -221,7 +223,7 @@ export class CborPatchJournalAdapter extends PatchJournalPort {
         if (adapter.#commitMessageCodec.detectKind(node.message) !== 'patch') {
           break;
         }
-        const message = adapter.#commitMessageCodec.decodePatch(node.message);
+        const message = adapter.#replayableMessage(node.message);
         advanceRecoveryLineage(cursor, message);
         stack.push({ sha: current, message });
         current = node.parents[0] ?? null;
@@ -230,6 +232,13 @@ export class CborPatchJournalAdapter extends PatchJournalPort {
         yield await adapter.#historyEntry(entry.sha, entry.message, entry.message.writer, entry.message.graph);
       }
     })());
+  }
+
+  /** The commit message of a patch that a replay may use; a retired patch is refused before any payload read. */
+  #replayableMessage(message: string): PatchCommitMessage {
+    const decoded = this.#commitMessageCodec.decodePatch(message);
+    requireReplayablePatch(decoded);
+    return decoded;
   }
 
   async #historyEntry(
