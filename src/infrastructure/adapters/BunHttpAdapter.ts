@@ -82,31 +82,40 @@ function startServer(
   return server;
 }
 
+/** The listening server, and the settlement of the last stop that Bun accepted. */
+type BunServerState = {
+  server: BunServer | null;
+  stopped: Promise<void>;
+};
+
 /**
- * Safely stops a Bun server, forwarding errors to the callback.
+ * Stops a Bun server and reports when Bun settles the stop: after the open
+ * requests end, or with the failure. A repeated close reports the same
+ * settlement and does not stop again.
  */
 function stopServer(
-  state: { server: BunServer | null },
-  callback?: (err?: Error) => void,
+  state: BunServerState,
+  callback: (err?: Error) => void = () => {},
 ): void {
   try {
-    stopServerInner(state);
-    if (callback) {
-      callback();
-    }
+    beginStop(state);
   } catch (err: unknown) {
-    if (callback) {
-      callback(wrapError(err));
-    }
+    callback(wrapError(err));
+    return;
   }
+  state.stopped.then(
+    () => { callback(); },
+    (err: unknown) => { callback(wrapError(err)); },
+  );
 }
 
 /**
- * Stops the Bun server and clears the state reference.
+ * Starts the stop of a listening server. A stop that throws leaves the server
+ * in place, so that a later close tries again.
  */
-function stopServerInner(state: { server: BunServer | null }): void {
+function beginStop(state: BunServerState): void {
   if (state.server) {
-    void state.server.stop();
+    state.stopped = state.server.stop();
     state.server = null;
   }
 }
@@ -139,7 +148,7 @@ function buildServeOptions(
 }
 
 interface BunListenContext {
-  state: { server: BunServer | null };
+  state: BunServerState;
   fetchHandler: BunServeOptions['fetch'];
 }
 
@@ -168,7 +177,7 @@ function bunListenImpl(ctx: BunListenContext, args: BunListenArgs): void {
  * Returns the server's bound address info for a Bun server.
  */
 function bunAddressImpl(
-  state: { server: BunServer | null },
+  state: BunServerState,
 ): { address: string; port: number; family: string } | null {
   if (!state.server) {
     return null;
@@ -197,7 +206,7 @@ export default class BunHttpAdapter extends HttpServerPort {
 
   createServer(requestHandler: (request: HttpRequest) => Promise<HttpResponse>): HttpServerHandle {
     const fetchHandler = createFetchHandler(requestHandler, this._logger);
-    const state: { server: BunServer | null } = { server: null };
+    const state: BunServerState = { server: null, stopped: Promise.resolve() };
 
     return {
       listen: (port, host, callback) => bunListenImpl({ state, fetchHandler }, {

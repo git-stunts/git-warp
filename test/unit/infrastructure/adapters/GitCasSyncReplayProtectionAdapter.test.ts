@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import GitCasSyncReplayProtectionAdapter from '../../../../src/infrastructure/adapters/GitCasSyncReplayProtectionAdapter.ts';
+import ManualClock from '../../../helpers/ManualClock.ts';
 
 describe('GitCasSyncReplayProtectionAdapter', () => {
   it('opens one graph-scoped set and delegates an unambiguous replay identity', async () => {
@@ -110,6 +111,49 @@ describe('GitCasSyncReplayProtectionAdapter', () => {
     expect(sweep).toHaveBeenCalledTimes(2);
   });
 
+  it('reads reservation time, expiry and the sweep schedule only from the injected clock', async () => {
+    const clock = new ManualClock();
+    const startMs = clock.nowMs();
+    // Host time sits one year behind the injected clock, so any host read is visible.
+    vi.useFakeTimers({ now: startMs - 365 * 24 * 60 * 60 * 1000 });
+    try {
+      const sweep = vi.fn(async () => ({ removed: 0, generation: null }));
+      const addIfAbsent = async () => ({ admitted: true, generation: 'generation-add' });
+      const adapter = new GitCasSyncReplayProtectionAdapter({
+        cas: { expiringSets: { open: vi.fn().mockResolvedValue({ addIfAbsent, sweep }) } },
+        graphName: 'events',
+        wallClockMs: clock.read,
+      });
+      const request = { keyId: 'default', nonce: 'nonce', ttlMs: 60_000 };
+
+      await expect(adapter.reserve(request)).resolves.toEqual({
+        admitted: true,
+        expiresAt: new Date(startMs + 60_000).toISOString(),
+        generation: 'generation-add',
+        reservedAtMs: startMs,
+        completedAtMs: startMs,
+      });
+      clock.advance(10 * 60 * 1000);
+      await adapter.reserve(request);
+      expect(sweep).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not type-check without a clock, and then reserves nothing', async () => {
+    const addIfAbsent = vi.fn().mockResolvedValue({ admitted: true, generation: 'generation-add' });
+    const sweep = vi.fn().mockResolvedValue({ removed: 0, generation: null });
+    // @ts-expect-error The clock is required: a host-time default would be a second time source.
+    const adapter = new GitCasSyncReplayProtectionAdapter({
+      cas: { expiringSets: { open: vi.fn().mockResolvedValue({ addIfAbsent, sweep }) } },
+      graphName: 'events',
+    });
+
+    await expect(adapter.reserve({ keyId: 'default', nonce: 'nonce', ttlMs: 60_000 })).rejects.toThrow(TypeError);
+    expect(addIfAbsent).not.toHaveBeenCalled();
+  });
+
   it('handles eager open rejection without hiding it from callers', async () => {
     const openFailure = new Error('open failed');
     const opening = Promise.reject(openFailure);
@@ -121,6 +165,7 @@ describe('GitCasSyncReplayProtectionAdapter', () => {
         },
       },
       graphName: 'events',
+      wallClockMs: () => 0,
     });
 
     expect(catchSpy).toHaveBeenCalledOnce();

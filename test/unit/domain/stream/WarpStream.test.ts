@@ -213,6 +213,17 @@ describe('WarpStream', () => {
       expect(b).toBeInstanceOf(WarpStream);
       expect(a).not.toBe(b);
     });
+
+    it('gives every item to concurrent pulls of both branches', async () => {
+      const [a, b] = WarpStream.of(1, 2, 3, 4).tee();
+      const left = a[Symbol.asyncIterator]();
+      const right = b[Symbol.asyncIterator]();
+
+      const pulls = Array.from({ length: 5 }, () => [left.next(), right.next()]).flat();
+      const items = (await Promise.all(pulls)).map((result) => (result.done === true ? 'done' : result.value));
+
+      expect(items).toEqual([1, 1, 2, 2, 3, 3, 4, 4, 'done', 'done']);
+    });
   });
 
   // ── mux() ─────────────────────────────────────────────────────────

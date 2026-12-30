@@ -447,13 +447,14 @@ Also reject if:
 | Semgrep (`npm run lint:semgrep`) | Regex/pattern sludge ESLint can't cleanly express | `semgrep/typescript-anti-sludge.yml` |
 | Shell sludge check (`npm run lint:sludge`) | Junk-drawer filenames + regex sweeps across `src/` | `scripts/check-anti-sludge.sh` (TBD) |
 | IRONCLAD M9 (`npm run typecheck:policy`) | `@ts-ignore`, `z.any()`, wildcard ratchet | `scripts/ts-policy-check.ts` |
+| Generated declarations (`npm run typecheck:surface`) | An explicit `any` in the declarations that the build publishes, also one that the compiler inferred | `scripts/type-policy/CheckGeneratedDeclarations.ts` |
 | Determinism (`npm run lint:determinism`, chained by `npm run lint`) | Time/random/timer/env reads and unquarantined `JSON.stringify` calls in every file under `src/domain/` | `scripts/ban-nondeterminism.ts` |
 | Quarantine graduation | Touched quarantined files must graduate or narrow | `scripts/quarantine-graduate-check.ts` (`npm run lint:quarantine-graduate`; fails closed without a diff basis) |
 | TypeScript (`npm run typecheck`) | `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, etc. | `tsconfig.base.json` |
 
 All gates run in CI (`ci.yml`) and must pass before merge.
 
-IRONCLAD M9 treats a missing scan root, `contracts/any-fence.json`, or `index.d.ts` as absent and skips it. An input that exists but cannot be read or listed, or a fence whose `wildcardCount` is not a finite, nonnegative integer, fails the gate and names the path.
+IRONCLAD M9 treats a missing scan root, `contracts/any-fence.json`, or `index.d.ts` as absent and skips it. An input that exists but cannot be read or listed, or a fence whose `wildcardCount` is not a finite, nonnegative integer, fails the gate and names the path. The `any` and wildcard rules match parsed type tokens, so a comment, a description, or a string literal never counts.
 
 ---
 

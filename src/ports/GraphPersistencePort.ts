@@ -69,6 +69,8 @@ export default abstract class GraphPersistencePort {
   /**
    * Lists refs matching a prefix.
    * When `limit` is omitted or 0, all matching refs are returned.
+   * An adapter refuses every other `limit` that is not a supported positive integer, null included,
+   * before it reads the ref store.
    */
   abstract listRefs(_prefix: string, _options?: ListRefsOptions): Promise<string[]>;
 
