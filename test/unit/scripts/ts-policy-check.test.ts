@@ -7,13 +7,11 @@ import { afterEach, describe, it, expect, vi } from 'vitest';
 import { PolicyFence } from '../../../scripts/type-policy/PolicyFence.ts';
 import {
   checkSourceFiles,
-  findDeclarationAnyViolations,
   isMainModule,
   isPolicySourceFile,
   isTypeScriptSourceFile,
   runPolicyCheck,
   runPolicyCli,
-  stripInlineComments,
 } from '../../../scripts/ts-policy-check.ts';
 
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
@@ -77,52 +75,6 @@ function runPolicyScript(root: string): {
     stderr: result.stderr,
   };
 }
-
-describe('stripInlineComments', () => {
-  it('removes trailing double-slash comments', () => {
-    expect(stripInlineComments('export type Safe = string; // any in comment')).toBe('export type Safe = string; ');
-  });
-
-  it('removes same-line block comments', () => {
-    expect(stripInlineComments('export type Safe = string; /* any in comment */')).toBe('export type Safe = string; ');
-  });
-});
-
-describe('findDeclarationAnyViolations', () => {
-  it('ignores any that only appears in trailing comments', () => {
-    const src = `
-      export type SafeAlias = string; // any
-      export type AlsoSafe = string; /* any */
-    `;
-
-    expect(findDeclarationAnyViolations(src, 'fixture.d.ts')).toEqual([]);
-  });
-
-  it('reports any in actual declaration code even with trailing comments', () => {
-    const src = `
-      export type UnsafeAlias = any; // still unsafe
-      export interface UnsafeShape { value: any; /* still unsafe */ }
-    `;
-
-    expect(findDeclarationAnyViolations(src, 'fixture.d.ts')).toEqual([
-      "fixture.d.ts:2: 'any' in type declaration",
-      "fixture.d.ts:3: 'any' in type declaration",
-    ]);
-  });
-
-  it('ignores block-comment lines entirely', () => {
-    const src = `
-      /**
-       * any inside doc comment should not count
-       */
-      export interface SafeShape {
-        value: string;
-      }
-    `;
-
-    expect(findDeclarationAnyViolations(src, 'fixture.d.ts')).toEqual([]);
-  });
-});
 
 describe('scripts/ts-policy-check.ts source selection', () => {
   it('reports a non-zero wildcard count on a .ts fixture with a ratcheted JSDoc violation', () => {
@@ -267,6 +219,17 @@ describe('scripts/ts-policy-check.ts source selection', () => {
     expect(failingRun.exitCode).toBe(1);
     expect(failingRun.stderr.join('\n')).toContain('HARD violations');
     expect(failingRun.stderr.join('\n')).toContain('RATCHET BREACH');
+  });
+
+  it('fails on an explicit any in a hand-written index.d.ts, and names its line', async () => {
+    const root = createPolicyFixture([
+      { path: 'index.d.ts', content: "export type Mode = 'any'; // any\nexport declare const leaked: any;\n" },
+    ]);
+
+    const run = await runPolicyCheck(root);
+
+    expect(run.dtsViolations).toEqual(["index.d.ts:2: 'any' in type declaration"]);
+    expect(run.exitCode).toBe(1);
   });
 
   it('handles clean, reduced-ratchet, missing-fence, and declaration scans in-process', async () => {

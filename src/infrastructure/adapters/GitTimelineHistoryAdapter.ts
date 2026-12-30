@@ -27,7 +27,7 @@ import GitRecursiveTreeOidReaderAdapter from './GitRecursiveTreeOidReaderAdapter
 import AlfredOperationPolicyAdapter from './AlfredOperationPolicyAdapter.ts';
 import WarpStream from '../../domain/stream/WarpStream.ts';
 import { textEncode } from '../../domain/utils/bytes.ts';
-import { validateOid, validateRef, validateLimit, validateConfigKey, validateLogRequest } from './adapterValidation.ts';
+import { admitListingLimit, validateOid, validateRef, validateConfigKey, validateLogRequest } from './adapterValidation.ts';
 import {
   type GitPlumbing,
   type GitError,
@@ -72,11 +72,11 @@ function toGitCasBlobContent(content: Uint8Array | string): Uint8Array {
   return content;
 }
 
-function buildListRefsArgs(prefix: string, limit: number | null | undefined): string[] {
+function buildListRefsArgs(prefix: string, limit: number | undefined): string[] {
   const args = ['for-each-ref', '--format=%(refname)'];
-  if (limit !== null && limit !== undefined && limit !== 0) {
-    validateLimit(limit);
-    args.push(`--count=${limit}`);
+  const bound = admitListingLimit(limit);
+  if (bound !== null) {
+    args.push(`--count=${bound}`);
   }
   args.push(prefix);
   return args;

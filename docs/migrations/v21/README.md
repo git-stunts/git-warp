@@ -148,6 +148,10 @@ To retain a read, call `withCoordinate()` before `read()`. Check the terminal re
 
 A `WarpAccessPort` that reads `request.subject` must handle a null subject. An edge question names its edge in `request.edge`. An entity inventory or structural fold requests graph-wide access and names no individual subject.
 
+### Single-intent size ceiling
+
+A write of one intent now obeys the 16 MiB canonical descriptor ceiling that atomic intent arrays already had ([#1322](https://github.com/git-stunts/git-warp/issues/1322)). A larger intent is refused with `E_INTENT_SEQUENCE_SIZE`, also when the write grant allows more bytes. Store large values as [content](https://github.com/git-stunts/git-warp/blob/f7935c4b4714ae8e661f715faa3ece30c68f1a7b/docs/topics/content-and-cas.md#content-attachments) instead.
+
 ### Write attempt recovery
 
 v20 has no write attempt journal, so a v20 caller has nothing to migrate. These notes are for code written against pre-release builds of `main` ([#1074](https://github.com/git-stunts/git-warp/issues/1074)).
