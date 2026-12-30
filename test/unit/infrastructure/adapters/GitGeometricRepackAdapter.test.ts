@@ -193,6 +193,7 @@ describe('GitGeometricRepackAdapter (#1041)', () => {
   it.each([
     ['a value without a string form', Object.create(null), 'The failure has no readable reason'],
     ['an error whose stderr is not text', Object.assign(new Error('repack refused'), { details: { stderr: 128 } }), 'repack refused'],
+    ['a plumbing error whose details are text', Object.assign(new GitPlumbingError('repack refused', 'execute'), { details: 'timedOut' }), 'repack refused'],
     ['a plumbing error without details', Object.assign(new GitPlumbingError('repack refused', 'execute'), { details: null }), 'repack refused'],
   ])('reports a repack that fails with %s, does not reject, and releases the repository', async (_name, failure, reason) => {
     const logger = new CapturingLogger();

@@ -43,6 +43,7 @@ function endOfStderr({ details }: GitError): string {
 }
 
 /** Plumbing marks a process that it stopped with `timedOut`, and a call past its total budget with `totalTimeout`. */
-function passedDeadline(details: object): boolean {
+function passedDeadline(details: unknown): boolean {
+  if (typeof details !== 'object' || details === null) { return false; }
   return ('timedOut' in details && details.timedOut === true) || 'totalTimeout' in details;
 }
