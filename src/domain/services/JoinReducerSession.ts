@@ -28,7 +28,7 @@ import {
 import { compareEventIds, EventId } from "../utils/EventId.ts";
 import { advanceLifecycleEvent } from "./state/ElementLifecycle.ts";
 import { recordClearedNode, recordSessionLifecycleOp, watchNodeClear } from "./ReducerSessionLifecycle.ts";
-import { accumulateDiff, snapshotForDiff, type ReplayDiffSnapshot } from "./ReducerSessionDiff.ts";
+import { accumulateDiff, snapshotForDiff, withSettledRemovals, type ReplayDiffSnapshot } from "./ReducerSessionDiff.ts";
 import type { ReducerPropValue, ReducerSessionFrame } from "./ReducerSessionFrame.ts";
 import ReferenceAttachSessionEffect from "./ReferenceAttachSessionEffect.ts";
 import ReferenceAdmissionPolicy from "./ReferenceAdmissionPolicy.ts";
@@ -64,9 +64,9 @@ export async function applyFastInSession(
   frame: ReducerSessionFrame,
   patch: PatchLike, // nosemgrep: ts-no-like-types -- 0025C
   patchSha: string,
-  admission: ReferenceAdmissionPolicy = ReferenceAdmissionPolicy.CURRENT,
+  admission?: ReferenceAdmissionPolicy,
 ): Promise<void> {
-  admission.requirePatch(patch, patchSha);
+  ReferenceAdmissionPolicy.orClosed(admission).requirePatch(patch, patchSha);
   await applyPatchInSession(frame, patch, patchSha, "fast");
 }
 
@@ -74,9 +74,9 @@ export async function applyWithDiffInSession(
   frame: ReducerSessionFrame,
   patch: PatchLike, // nosemgrep: ts-no-like-types -- 0025C
   patchSha: string,
-  admission: ReferenceAdmissionPolicy = ReferenceAdmissionPolicy.CURRENT,
+  admission?: ReferenceAdmissionPolicy,
 ): Promise<PatchDiff> {
-  admission.requirePatch(patch, patchSha);
+  ReferenceAdmissionPolicy.orClosed(admission).requirePatch(patch, patchSha);
   const result = await applyPatchInSession(frame, patch, patchSha, "diff");
   return result.diff;
 }
@@ -85,9 +85,9 @@ export async function applyWithReceiptInSession(
   frame: ReducerSessionFrame,
   patch: PatchLike, // nosemgrep: ts-no-like-types -- 0025C
   patchSha: string,
-  admission: ReferenceAdmissionPolicy = ReferenceAdmissionPolicy.CURRENT,
+  admission?: ReferenceAdmissionPolicy,
 ): Promise<TickReceipt> {
-  admission.requirePatch(patch, patchSha);
+  ReferenceAdmissionPolicy.orClosed(admission).requirePatch(patch, patchSha);
   const result = await applyPatchInSession(frame, patch, patchSha, "receipt");
   return result.receipt;
 }
@@ -107,7 +107,7 @@ export async function applyLivenessInSession(
   patch: PatchLike, // nosemgrep: ts-no-like-types -- 0025C
   options: { readonly sha?: string; readonly admission?: ReferenceAdmissionPolicy } = {},
 ): Promise<void> {
-  (options.admission ?? ReferenceAdmissionPolicy.CURRENT).requirePatch(patch, options.sha ?? "");
+  ReferenceAdmissionPolicy.orClosed(options.admission).requirePatch(patch, options.sha ?? "");
   for (const rawOp of patch.ops) {
     const op = normalizeRawOp(rawOp);
     if (!(op instanceof Op)) {
@@ -156,7 +156,7 @@ export async function reducePatchesInSession(
 ): Promise<
   ReducerSessionFrame | { frame: ReducerSessionFrame; receipts: TickReceipt[] } | { frame: ReducerSessionFrame; diff: PatchDiff }
 > {
-  const admission = options?.admission ?? ReferenceAdmissionPolicy.CURRENT;
+  const admission = ReferenceAdmissionPolicy.orClosed(options?.admission);
   if (options?.receipts === true) {
     const receipts: TickReceipt[] = [];
     for await (const { patch, sha } of patches) {
@@ -170,7 +170,8 @@ export async function reducePatchesInSession(
     for await (const { patch, sha } of patches) {
       merged = mergeDiffs(merged, await applyWithDiffInSession(frame, patch, sha, admission));
     }
-    return { frame, diff: merged };
+    // A remove is by dot, so it can end an element that no op of the stream names (#1120).
+    return { frame, diff: withSettledRemovals(merged, await frame.session.settle()) };
   }
 
   for await (const { patch, sha } of patches) {

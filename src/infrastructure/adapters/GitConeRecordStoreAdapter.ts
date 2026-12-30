@@ -83,6 +83,8 @@ const GIT_CAS_TREE_PARSE_ERROR = 'TREE_PARSE_ERROR';
  * An absent mark reads as no owned fact. A closed fold refuses owned attaches.
  * Layout 8 bases have no edge posting lists (`p`, #1437), so a read of a
  * posting list over them would find no edge.
+ * Layout 9 bases have no presence blocks (#1293), so a selection by property
+ * key or byte content over them would find no element.
  */
 /** Captured bases a clone keeps reachable under its retained ref, most recent first to survive. */
 export const CONE_RETAINED_BASES = 64;
@@ -96,7 +98,7 @@ const RETAIN_ATTEMPTS = 4;
 const ABSENT_OBJECT_EXIT_CODE = 1;
 
 /**
- * Stores cone records as a Git tree trie (layout 9). The records root holds
+ * Stores cone records as a Git tree trie (layout 10). The records root holds
  * one directory per family (`n`, `e`, `d`, `i`, `s`, `g`, `p`); each is an adaptive 16-way
  * trie on the record key's BLAKE3 route (`GitConeRecordTrie`), with record
  * blobs named by their full route.
@@ -116,7 +118,7 @@ const ABSENT_OBJECT_EXIT_CODE = 1;
  * the `frontier` blob, the `layout` marker blob, the canonical CBOR `witness`
  * blob (#1501), the `owned-references` mark blob when the records hold an
  * owned graph reference fact (#1310) and, once anything is folded, the
- * `records` trie. A head with another layout or none is refused; a layout-9
+ * `records` trie. A head with another layout or none is refused; a layout-10
  * head without `witness` triggers `DerivedBasisRebuildRequiredError`.
  * `refs/warp/<lane>/cone/retained` points at a tree whose `r/` directory
  * names the last {@link CONE_RETAINED_BASES} captured basis trees, keeping

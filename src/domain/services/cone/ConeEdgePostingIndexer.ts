@@ -8,7 +8,7 @@ import type { ConeEdgePostingRecord } from './ConeEdgePostingRecord.ts';
 import ConeEdgePostingTree from './ConeEdgePostingTree.ts';
 import type ConeFoldSession from './ConeFoldSession.ts';
 import type ConeRecordOverBound from './ConeRecordOverBound.ts';
-import type { ConeFoldedEdges } from './ConeSelectionIndexer.ts';
+import type ConeFoldedElements from './ConeFoldedElements.ts';
 
 type ListChanges = { readonly list: EdgePostingList; readonly changes: EdgePostingChange[] };
 
@@ -31,10 +31,10 @@ export default class ConeEdgePostingIndexer {
    * The posting records to stage for one fold's edges, or the record whose
    * encoding the store's reader would refuse.
    */
-  static async index(session: ConeFoldSession, edges: ConeFoldedEdges): Promise<readonly ConeEdgePostingRecord[] | ConeRecordOverBound> {
+  static async index(session: ConeFoldSession, folded: ConeFoldedElements): Promise<readonly ConeEdgePostingRecord[] | ConeRecordOverBound> {
     const tree = new ConeEdgePostingTree((keys) => session.read(keys));
     const records: ConeEdgePostingRecord[] = [];
-    for (const { list, changes } of listChanges(edges)) {
+    for (const { list, changes } of listChanges(folded)) {
       const address = EdgePostingAddress.root(list, session.directory);
       const before = readPostingNode(await session.read([address.key()]), address);
       for (const record of await tree.update(address, before, changes)) {
@@ -50,10 +50,10 @@ export default class ConeEdgePostingIndexer {
 }
 
 /** The changed edges by the list that names them, in a stable order. */
-function listChanges(edges: ConeFoldedEdges): ListChanges[] {
+function listChanges({ before, edges }: ConeFoldedElements): ListChanges[] {
   const byList = new Map<string, ListChanges>();
-  for (const after of edges.after) {
-    const change = changeOf(edges.before.edge(after.edgeKey), after);
+  for (const after of edges) {
+    const change = changeOf(before.edge(after.edgeKey), after);
     if (change === null) {
       continue;
     }

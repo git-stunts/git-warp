@@ -177,6 +177,7 @@ async function planDirectoryChange(
   const records = await ConeSelectionDirectory.records(session, [{
     empty,
     before: stored instanceof OrdinalBitmapBlock ? stored : null,
+    proof: 'none',
     after: change === 'empty-existing-block' ? empty : empty.withOrdinal(ordinal),
   }]);
   if (!Array.isArray(records) || records.length === 0 || store.recordWrites !== writes) {

@@ -134,7 +134,7 @@ export default class MaterializeController {
 
   constructor(deps: MaterializeDeps) {
     this._deps = deps;
-    this._admission = deps.admission ?? ReferenceAdmissionPolicy.CURRENT;
+    this._admission = ReferenceAdmissionPolicy.orClosed(deps.admission);
     const runtime = this._createStrategyRuntime();
     this._liveStrategy = new MaterializeLiveStrategy(runtime);
     this._coordinateStrategy = new MaterializeCoordinateStrategy(runtime);

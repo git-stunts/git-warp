@@ -444,6 +444,23 @@ describe('CborCheckpointStoreAdapter materialization lifecycle', () => {
     await expect(fixture.checkpoints.readMetadata(published.checkpointSha)).rejects.toBe(defect);
   });
 
+  it('requires a rebuild of a checkpoint whose descriptor has an earlier schema', async () => {
+    const fixture = createFixture();
+    const input = await record(fixture, { indexes: true });
+    const { bundle } = requireMaterialization(input);
+    const page = fixture.cas.readBundleMembers(bundle.toString()).find(([path]) => path === 'meta/descriptor');
+    if (page === undefined) {
+      throw new Error('expected the checkpoint descriptor');
+    }
+    const descriptor = fixture.codec.decode<object>(await fixture.cas.pages.get({ handle: page[1], maxBytes: 1024 * 1024 }));
+    fixture.cas.replaceStoredPage(page[1], fixture.codec.encode({ ...descriptor, schemaVersion: 7 }));
+    const checkpointSha = await commitBundleCheckpoint(fixture, bundle, input.stateHash);
+    const refusal = { code: 'E_DERIVED_BASIS_REBUILD_REQUIRED', context: { basis: bundle.toString() } };
+
+    await expect(fixture.checkpoints.loadCheckpoint(checkpointSha)).rejects.toMatchObject(refusal);
+    await expect(fixture.checkpoints.loadBasis(checkpointSha)).rejects.toMatchObject(refusal);
+  });
+
   it('exposes retained logical and property roots as the bounded basis', async () => {
     const fixture = createFixture();
     const input = await record(fixture, { indexes: true });

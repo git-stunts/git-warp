@@ -4,6 +4,7 @@ import PersistenceError from '../../domain/errors/PersistenceError.ts';
 import MaterializationCoordinate from '../../domain/materialization/MaterializationCoordinate.ts';
 import type MaterializationHandle from '../../domain/materialization/MaterializationHandle.ts';
 import MaterializePatchStreamReducer from '../../domain/services/controllers/MaterializePatchStreamReducer.ts';
+import ReferenceAdmissionPolicy from '../../domain/services/ReferenceAdmissionPolicy.ts';
 import type { ProvenanceIndex } from '../../domain/services/provenance/ProvenanceIndex.ts';
 import { computeAppliedVV } from '../../domain/services/state/CheckpointSerializer.ts';
 import { computeStateHash } from '../../domain/services/state/StateSerializer.ts';
@@ -64,6 +65,7 @@ export default class GitCheckpointRebuild {
       source: authorityPatches(this.#storage.patchJournal, frontier),
       base: undefined,
       options: { receipts: false, wantDiff: false },
+      admission: ReferenceAdmissionPolicy.CURRENT,
     });
     const stateHash = await computeStateHash(state, { codec: this.#codec, crypto: this.#crypto });
     const coordinate = new MaterializationCoordinate({ frontier, ceiling: null });

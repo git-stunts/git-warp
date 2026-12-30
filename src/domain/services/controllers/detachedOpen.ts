@@ -12,6 +12,7 @@ import type LoggerPort from '../../../ports/LoggerPort.ts';
 import type { CorePersistence } from '../../types/WarpPersistence.ts';
 import type { NormalizedTrustConfig } from '../../runtimeHelpers.ts';
 import type GCPolicy from '../GCPolicy.ts';
+import type ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
 import type { DetachedGraphInternalReadSurface } from '../../capabilities/DetachedGraphFactory.ts';
 import type RuntimeStorageProviderPort from '../../../ports/RuntimeStorageProviderPort.ts';
 import type CheckpointPolicy from '../../warp/CheckpointPolicy.ts';
@@ -29,6 +30,8 @@ export type DetachedOpenOptions = {
   clock: ClockPort;
   codec: CodecPort;
   audit: false;
+  /** The host's owned-reference admission policy: a detached graph admits what its host admits (#1643). */
+  referenceAdmission: ReferenceAdmissionPolicy;
   checkpointPolicy?: CheckpointPolicy | null;
   logger?: LoggerPort;
   trust?: NormalizedTrustConfig;
@@ -50,6 +53,7 @@ export type DetachedOpenHost = {
   _random: RandomPort;
   _clock: ClockPort;
   _codec: CodecPort;
+  _referenceAdmission: ReferenceAdmissionPolicy;
 };
 
 function coreOptions(graph: DetachedOpenHost): DetachedOpenOptions {
@@ -66,6 +70,7 @@ function coreOptions(graph: DetachedOpenHost): DetachedOpenOptions {
     clock: graph._clock,
     codec: graph._codec,
     audit: false,
+    referenceAdmission: graph._referenceAdmission,
   };
 }
 

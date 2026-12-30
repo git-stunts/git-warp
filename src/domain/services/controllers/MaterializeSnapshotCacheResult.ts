@@ -48,10 +48,10 @@ export function canUseSnapshot(
  */
 export function snapshotToMaterializeResult(
   snapshot: UsableSnapshotRecord,
-  admission: ReferenceAdmissionPolicy = ReferenceAdmissionPolicy.CURRENT,
+  admission?: ReferenceAdmissionPolicy,
 ): MaterializeResult {
   requireCurrentSnapshotAdmission(snapshot);
-  admission.requireState(snapshot.state.references);
+  ReferenceAdmissionPolicy.orClosed(admission).requireState(snapshot.state.references);
   const adjacency = buildAdjacency(snapshot.state);
   return {
     state: snapshot.state,

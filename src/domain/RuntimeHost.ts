@@ -905,6 +905,7 @@ export default class RuntimeHost {
   get temporal(): TemporalQuery {
     if (!this._temporalQuery) {
       this._temporalQuery = new TemporalQuery({
+        admission: this._referenceAdmission,
         loadAllPatches: async () => {
           const writerIds = await this.discoverWriters();
           const allPatches: Array<{ patch: Patch; sha: string }> = [];

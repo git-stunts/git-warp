@@ -18,6 +18,7 @@ import type { StrandDescriptor } from './strandTypes.ts';
 import type { PatchBuilder } from '../PatchBuilder.ts';
 import type { ProvenanceIndex } from '../provenance/ProvenanceIndex.ts';
 import type { WarpState } from '../JoinReducer.ts';
+import type ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
 import type Patch from '../../types/Patch.ts';
 import type PatchJournalPort from '../../../ports/PatchJournalPort.ts';
 import type AllocationFloorStorePort from '../../../ports/AllocationFloorStorePort.ts';
@@ -63,6 +64,8 @@ type StrandMaterializationDiagnosticBag = object;
  * avoid double-cast escape hatches.
  */
 export type StrandCoordinatorGraphRuntime = {
+  /** The host's owned-reference policy, for the strand replay and the conflict analysis (#1643). */
+  readonly _referenceAdmission: ReferenceAdmissionPolicy;
   _graphName: string;
   _writerId: string;
   _persistence: GraphPersistencePort;

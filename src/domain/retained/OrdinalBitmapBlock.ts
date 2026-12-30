@@ -30,6 +30,8 @@ export type OrdinalBitmapBlockFields = {
  * (E1). An adjacency or label block (S2) exists once it has a member; its
  * members are the representatives of the edges its index selects, and it
  * keeps its record, possibly empty, when a smaller add-dot replaces one.
+ * A presence block (S3) exists once an element that retains the register has
+ * an add-dot in it, shown or not; its members can be none.
  * Members are offsets from the block's first ordinal; the record holds plain
  * integers, and the store encodes them as a fixed-size bitset.
  */

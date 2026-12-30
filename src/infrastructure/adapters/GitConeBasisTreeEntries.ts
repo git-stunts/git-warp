@@ -22,19 +22,20 @@ export const WITNESS_ENTRY = 'witness';
 /** Where a basis tree was found: the ref that names it and its lane. */
 export type BasisLocation = Readonly<{ readonly ref: string; readonly lane: string }>;
 
-/** Layout-9 geometry header without an admission epoch (triggers `DerivedBasisRebuildRequiredError`). */
-export const CONE_TRIE_GEOMETRY = 'git-warp cone record trie\nlayout 9: 16-way route digits, buckets of 32 records; entity admission index; concurrent siblings; '
+/** Layout-10 geometry header without an admission epoch (triggers `DerivedBasisRebuildRequiredError`). */
+export const CONE_TRIE_GEOMETRY = 'git-warp cone record trie\nlayout 10: 16-way route digits, buckets of 32 records; entity admission index; concurrent siblings; '
   + 'ordinal liveness, adjacency and edge-label selection blocks of 1024 ordinals in chunks of 65536; no adjacency pages; '
   + 'radix-4 selection directories with buckets of at most 32 entries and ordered chunk traversal; '
-  + 'ordered radix-4 edge posting lists by direction and subject, with and without a label, with buckets of at most 32 entries\n';
+  + 'ordered radix-4 edge posting lists by direction and subject, with and without a label, with buckets of at most 32 entries; '
+  + 'property and byte-content presence blocks under one shared directory per OR-Set\n';
 
-/** Current layout-9 marker with active add-dot ownership admission epoch. */
+/** Current layout-10 marker with active add-dot ownership admission epoch. */
 export const CONE_TRIE_LAYOUT = `${CONE_TRIE_GEOMETRY}admission ${DERIVED_BASIS_ADMISSION_EPOCH}\n`;
 
 /** Expected pre-admission geometry and full epoch-stamped layout marker for one adapter configuration. */
 export type BasisLayoutMarkers = Readonly<{ readonly geometry: string; readonly layout: string }>;
 
-/** Resolves the expected layout-9 geometry and epoch-stamped marker for the given directory layout. */
+/** Resolves the expected layout-10 geometry and epoch-stamped marker for the given directory layout. */
 export function resolveBasisLayouts(directory?: SelectionDirectoryLayout): BasisLayoutMarkers {
   const capacity = (directory ?? SelectionDirectoryLayout.CURRENT).bucketCapacity;
   if (capacity === SelectionDirectoryLayout.CURRENT.bucketCapacity) {

@@ -1,9 +1,12 @@
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { CborCodec, GitRefAdapter } from '@git-stunts/git-cas';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import AssetHandle from '../../../../src/domain/storage/AssetHandle.ts';
 import WritePublicationProbe from '../../../../src/domain/services/write/WritePublicationProbe.ts';
 import { buildTrustRecordRef, buildWriterRef } from '../../../../src/domain/utils/RefLayout.ts';
 import type { GitPlumbing } from '../../../../src/infrastructure/adapters/gitErrorClassification.ts';
+import { FALLBACK_GIT_EMAIL, FALLBACK_GIT_NAME } from '../../../../src/infrastructure/adapters/GitIdentityFallback.ts';
 import { openDefaultGitPlumbing } from '../../../../src/infrastructure/adapters/GitPlumbingRuntimeAdapter.ts';
 import GitTimelineHistoryAdapter from '../../../../src/infrastructure/adapters/GitTimelineHistoryAdapter.ts';
 import GitTrustChainAdapter from '../../../../src/infrastructure/adapters/GitTrustChainAdapter.ts';
@@ -32,6 +35,7 @@ const ENDINGS = [DEADLINE, SILENT_DEADLINE, SIGNAL, SILENT_SIGNAL, NO_START] as 
 
 afterEach(async () => {
   vi.useRealTimers();
+  vi.unstubAllEnvs();
   await disposeWarpFixtures();
 });
 
@@ -143,6 +147,91 @@ describe('a mutating Git command that ends without an exit code of its own (#104
 
       expect(starts()).toBe(1);
     });
+  });
+});
+
+describe('executeWithStatus() of the plumbing that git-warp opens (#1650)', { timeout: TIMEOUT_MS }, () => {
+  it.each(ENDINGS)('gives no status when the process ended by $name', async (ending) => {
+    const { plumbing, child } = await twoCommits();
+    const ask = async (oid: string) => await plumbing.executeWithStatus?.({ args: ['cat-file', '-e', oid] });
+    expect(await ask(child)).toMatchObject({ status: 0 });
+    expect(await ask('f'.repeat(child.length))).toMatchObject({ status: 1 });
+    endEach(plumbing, 'cat-file', ending);
+
+    await expect(ask(child)).rejects.toMatchObject({ details: { code: null } });
+  });
+});
+
+describe('the identity of a commit when git-warp reads it from the configuration (#1645)', { timeout: TIMEOUT_MS }, () => {
+  /** The configuration of the repository is then the only identity. */
+  function onlyRepositoryIdentity(): void {
+    for (const key of ['GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL']) {
+      vi.stubEnv(key, undefined);
+    }
+    vi.stubEnv('GIT_CONFIG_GLOBAL', '/dev/null');
+    vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1');
+  }
+
+  function identityOf(path: string, commit: string): string {
+    return git(path, ['show', '--no-patch', '--format=%an <%ae> %cn <%ce>', commit]);
+  }
+
+  const COMMIT = 'commit-tree';
+  async function commitTree({ plumbing }: Repository): Promise<string> {
+    return (await plumbing.execute({ args: [COMMIT, plumbing.emptyTree, '-m', 'a commit'] })).trim();
+  }
+
+  /** Counts the starts of `commit-tree`, which still runs as it is. */
+  function commitStarts(plumbing: GitPlumbing): () => number {
+    const run = Reflect.get(plumbing, 'runner');
+    let starts = 0;
+    Reflect.set(plumbing, 'runner', async (options: { readonly args: readonly string[] }) => {
+      starts += options.args[0] === COMMIT ? 1 : 0;
+      return await run(options);
+    });
+    return () => starts;
+  }
+
+  it('is the configured one', async () => {
+    onlyRepositoryIdentity();
+    const from = await twoCommits();
+    const configured = `${git(from.path, ['config', 'user.name'])} <${git(from.path, ['config', 'user.email'])}>`;
+
+    expect(identityOf(from.path, await commitTree(from))).toBe(`${configured} ${configured}`);
+  });
+
+  it('is the fallback when Git says that none is configured', async () => {
+    onlyRepositoryIdentity();
+    const from = await twoCommits();
+    git(from.path, ['config', '--unset', 'user.name']);
+    git(from.path, ['config', '--unset', 'user.email']);
+    const fallback = `${FALLBACK_GIT_NAME} <${FALLBACK_GIT_EMAIL}>`;
+
+    expect(identityOf(from.path, await commitTree(from))).toBe(`${fallback} ${fallback}`);
+  });
+
+  it.each(ENDINGS)('is not guessed when the read ended by $name: nothing is committed', async (ending) => {
+    onlyRepositoryIdentity();
+    const from = await twoCommits();
+    const starts = commitStarts(from.plumbing);
+    endEach(from.plumbing, 'config', ending);
+
+    const made = commitTree(from).then((commit) => identityOf(from.path, commit));
+
+    await expect(made).rejects.toMatchObject({ details: { code: null } });
+    expect(starts()).toBe(0);
+  });
+
+  it('is not guessed when Git cannot read the configuration: nothing is committed', async () => {
+    onlyRepositoryIdentity();
+    const from = await twoCommits();
+    const starts = commitStarts(from.plumbing);
+    const damaged = join(from.path, 'damaged-config');
+    await writeFile(damaged, '[user');
+    vi.stubEnv('GIT_CONFIG_GLOBAL', damaged);
+
+    await expect(commitTree(from)).rejects.toMatchObject({ details: { code: 128 } });
+    expect(starts()).toBe(0);
   });
 });
 

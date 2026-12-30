@@ -29,7 +29,7 @@ import CapturedWorldlineAcquirer from './recovery/CapturedWorldlineAcquirer.ts';
 import CurrentObservationAcquirer from './recovery/CurrentObservationAcquirer.ts';
 import ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
 
-/** The cone's ports, and the owned-reference admission its folds run (#819, F-8; the production policy when absent). */
+/** The cone's ports, and the owned-reference admission its folds run (#819, F-8; the closed policy when absent). */
 type ConePorts = { readonly store: ConeRecordStorePort; readonly feed: ConePatchFeedPort; readonly admission?: ReferenceAdmissionPolicy; readonly directory?: SelectionDirectoryLayout };
 
 /**
@@ -62,7 +62,7 @@ export default class ConeLaneBasis {
     this.reader = new ConeReader(options.store, this.directory);
     this.#store = options.store;
     this.#feed = options.feed;
-    this.#admission = options.admission ?? ReferenceAdmissionPolicy.CURRENT;
+    this.#admission = ReferenceAdmissionPolicy.orClosed(options.admission);
     this.#head = options.scope.head;
     const shared = {
       store: options.store, feed: options.feed, scope: options.scope, directory: this.directory, admission: this.#admission,

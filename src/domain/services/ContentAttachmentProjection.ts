@@ -56,6 +56,11 @@ export default class ContentAttachmentProjection {
     return Object.freeze(records);
   }
 
+  /** Returns true when the value of a content handle's register names byte content; a cleared or malformed value does not. */
+  static isHandle(value: PropValue): value is string {
+    return typeof value === 'string' && value.length > 0 && !value.includes('\0');
+  }
+
   /** Returns the visible content attachment for one node, if present. */
   static forNode(state: WarpState, nodeId: string): ContentAttachmentRecord | null {
     const checkedState = requireWarpState(state);
@@ -151,7 +156,7 @@ function contentRecordFromRegisters(
 function isProjectableContentRegister(register: Register | null | undefined): register is ContentRegister {
   return register !== null
     && register !== undefined
-    && isProjectableContentHandleValue(register.value);
+    && ContentAttachmentProjection.isHandle(register.value);
 }
 
 /** Filters edge registers that predate the edge's latest add or remove. */
@@ -207,11 +212,6 @@ function contentSizeFromValue(value: PropValue): ContentAttachmentSize | null {
 
 /** Returns true when a value can become attachment MIME metadata. */
 function isProjectableMimeValue(value: PropValue): value is string {
-  return typeof value === 'string' && value.length > 0 && !value.includes('\0');
-}
-
-/** Returns true when a value can become an attachment storage reference. */
-function isProjectableContentHandleValue(value: PropValue): value is string {
   return typeof value === 'string' && value.length > 0 && !value.includes('\0');
 }
 

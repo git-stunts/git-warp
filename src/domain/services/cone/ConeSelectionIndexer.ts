@@ -4,10 +4,12 @@ import GraphOrdinal from '../../retained/GraphOrdinal.ts';
 import OrdinalBitmapBlock, { LIVENESS_INDEX } from '../../retained/OrdinalBitmapBlock.ts';
 import SelectionIndex from '../../retained/SelectionIndex.ts';
 import { decodeEdgeKey } from '../KeyCodec.ts';
-import ConeDotPage from './ConeDotPage.ts';
-import type ConeEdgeRecord from './ConeEdgeRecord.ts';
+import { dotsAbsentFrom } from './ConeDotDifference.ts';
+import type ConeDotPage from './ConeDotPage.ts';
+import ConeEdgeRecord from './ConeEdgeRecord.ts';
+import type ConeFoldedElements from './ConeFoldedElements.ts';
 import type ConeFoldSession from './ConeFoldSession.ts';
-import ConeRecordKey from './ConeRecordKey.ts';
+import ConePresenceIndexer from './ConePresenceIndexer.ts';
 import ConeRecordOverBound from './ConeRecordOverBound.ts';
 import type ConeRecordSnapshot from './ConeRecordSnapshot.ts';
 import ConeSelectionDirectory, { type ConeSelectionBlockChange, type ConeSelectionDirectoryRecord } from './ConeSelectionDirectory.ts';
@@ -16,9 +18,6 @@ type BlockPages = { readonly empty: OrdinalBitmapBlock; readonly pages: ConeDotP
 /** The representatives a fold adds to one block, and those a smaller add-dot of the same writer replaced. */
 type BlockMembers = { readonly empty: OrdinalBitmapBlock; readonly added: GraphOrdinal[]; readonly replaced: GraphOrdinal[] };
 type IndexedRecord = OrdinalBitmapBlock | ConeSelectionDirectoryRecord;
-
-/** The fold's edges: the records before the patch, and every edge record after it. */
-export type ConeFoldedEdges = { readonly before: ConeRecordSnapshot; readonly after: readonly ConeEdgeRecord[] };
 
 /**
  * Keeps the selection plane current for one folded patch (#816).
@@ -41,30 +40,29 @@ export type ConeFoldedEdges = { readonly before: ConeRecordSnapshot; readonly af
  * dot tagged (#1022) still has it as a representative. A read decides
  * liveness from each named edge's record.
  *
+ * Presence (S3, #1293): `ConePresenceIndexer` keeps the blocks of every
+ * property key and of byte content, also for a patch that only writes a
+ * property.
+ *
  * A directory changes only when a chunk gets its first block or a block
- * gains or loses its last member. A patch that changes no dot page and no
- * representative reads and writes nothing.
+ * gains or loses its last member; the shared presence directory changes only
+ * when a position gets its first presence block. A patch that changes no dot
+ * page, no representative and no shown register reads and writes nothing.
  */
 export default class ConeSelectionIndexer {
   /**
-   * The blocks and directory records to stage for one fold's changed dot
-   * pages and edges, or the directory record whose encoding the store's
-   * reader would refuse (#1292 F-1).
+   * The blocks and directory records to stage for one folded patch, or the
+   * directory record whose encoding the store's reader would refuse (#1292 F-1).
    */
-  static async index(
-    session: ConeFoldSession,
-    dots: readonly ConeDotPage[],
-    edges: ConeFoldedEdges,
-  ): Promise<readonly IndexedRecord[] | ConeRecordOverBound> {
-    const liveness = [...blockPages(dots, session).values()];
-    const membership = [...(await blockMembers(edges, dots, session)).values()];
-    if (liveness.length === 0 && membership.length === 0) {
-      return [];
-    }
+  static async index(session: ConeFoldSession, folded: ConeFoldedElements): Promise<readonly IndexedRecord[] | ConeRecordOverBound> {
+    const liveness = [...blockPages(folded.dots, session).values()];
+    const membership = [...(await blockMembers(folded, session)).values()];
+    const presence = await ConePresenceIndexer.changes(session, folded);
     const stored = await session.read([...liveness, ...membership].map(({ empty }) => empty.key()));
     const changes = [
       ...liveness.map(({ empty, pages }) => livenessChange(stored, empty, pages)),
       ...membership.map((members) => membershipChange(stored, members)),
+      ...presence,
     ];
     const blocks = changes.flatMap(({ before, after }) => (after === null || (before !== null && after.equals(before)) ? [] : [after]));
     const directory = await ConeSelectionDirectory.records(session, changes);
@@ -86,7 +84,7 @@ function blockPages(dots: readonly ConeDotPage[], session: ConeFoldSession): Map
 }
 
 /** How the patch moves the adjacency and label blocks: the representatives it adds and those it replaces, by block. */
-async function blockMembers(edges: ConeFoldedEdges, dots: readonly ConeDotPage[], session: ConeFoldSession): Promise<Map<string, BlockMembers>> {
+async function blockMembers(folded: ConeFoldedElements, session: ConeFoldSession): Promise<Map<string, BlockMembers>> {
   const groups = new Map<string, BlockMembers>();
   const groupOf = (index: SelectionIndex, ordinal: GraphOrdinal): BlockMembers => {
     const empty = OrdinalBitmapBlock.emptyOfOrdinal(index, ordinal, session.selection);
@@ -94,15 +92,15 @@ async function blockMembers(edges: ConeFoldedEdges, dots: readonly ConeDotPage[]
     groups.set(empty.key().toString(), group);
     return group;
   };
-  for (const edge of edges.after) {
-    const before = edges.before.edge(edge.edgeKey).representatives();
+  for (const edge of folded.edges) {
+    const before = folded.before.edge(edge.edgeKey).representatives();
     const after = edge.representatives();
-    for (const dot of absentFrom(after, before)) {
+    for (const dot of dotsAbsentFrom(after, before)) {
       const ordinal = GraphOrdinal.fromDot('edge', dot);
       edgeIndexes(edge.edgeKey).forEach((index) => groupOf(index, ordinal).added.push(ordinal));
     }
-    for (const dot of absentFrom(before, after)) {
-      const holders = await otherHolders(dot, edge.edgeKey, { edges, dots, session });
+    for (const dot of dotsAbsentFrom(before, after)) {
+      const holders = await otherHolders(dot, edge, folded);
       const ordinal = GraphOrdinal.fromDot('edge', dot);
       edgeIndexes(edge.edgeKey).filter((index) => !holders.some((holder) => index.selects(holder)))
         .forEach((index) => groupOf(index, ordinal).replaced.push(ordinal));
@@ -111,46 +109,15 @@ async function blockMembers(edges: ConeFoldedEdges, dots: readonly ConeDotPage[]
   return groups;
 }
 
-/** The dots of `dots` that `reference` does not hold. */
-function absentFrom(dots: readonly Dot[], reference: readonly Dot[]): readonly Dot[] {
-  const known = new Set(reference.map((dot) => Dot.encode(dot)));
-  return dots.filter((dot) => !known.has(Dot.encode(dot)));
-}
-
 /**
  * The other edges that a replaced representative tagged (a legacy shared
- * dot, #1022) and that keep it as a representative after the patch. The
- * dot's page and those edges are read only here, so a fold that replaces no
- * representative reads nothing more.
- *
- * The edge held the dot as a representative, so its page claims the dot for
- * the edge, and every other owner the claim names has an edge record. A
- * store without them is corrupt (E_CONE_RECORD_CORRUPT): read as empty, it
- * would drop a still-live edge from the index (BP-F-1).
+ * dot, #1022) and that keep it as a representative after the patch.
  */
-async function otherHolders(
-  dot: Dot,
-  edgeKey: string,
-  folded: { readonly edges: ConeFoldedEdges; readonly dots: readonly ConeDotPage[]; readonly session: ConeFoldSession },
-): Promise<readonly string[]> {
-  const pageIndex = ConeDotPage.pageOf(dot.counter);
-  const changed = folded.dots.find((page) => page.set === 'edge' && page.writerId === dot.writerId && page.pageIndex === pageIndex);
-  const page = changed ?? (await folded.session.read([ConeRecordKey.forDotPage('edge', dot.writerId, pageIndex)])).dotPage('edge', dot.writerId, pageIndex);
+async function otherHolders(dot: Dot, edge: ConeEdgeRecord, folded: ConeFoldedElements): Promise<readonly string[]> {
   const encoded = Dot.encode(dot);
-  const { owners } = page.claim(dot.counter);
-  if (!owners.has(edgeKey)) {
-    throw corrupt('Selection fold replaces a representative that its dot page does not claim for the edge', { edgeKey, dot: encoded });
-  }
-  const others = [...owners].filter((owner) => owner !== edgeKey);
-  const after = new Map(folded.edges.after.map((record) => [record.edgeKey, record]));
-  const stored = await folded.session.read(others.filter((owner) => !after.has(owner)).map((owner) => ConeRecordKey.forEdge(owner)));
-  return others.filter((owner) => {
-    const record = after.get(owner) ?? stored.storedEdge(owner);
-    if (record === null) {
-      throw corrupt('Selection fold replaces a representative whose other holder has no edge record', { edgeKey, dot: encoded, owner });
-    }
-    return record.representatives().some((held) => Dot.encode(held) === encoded);
-  });
+  const owners = await folded.otherOwners(dot, edge, 'Selection fold replaces a representative');
+  return owners.flatMap((owner) =>
+    (owner instanceof ConeEdgeRecord && owner.representatives().some((held) => Dot.encode(held) === encoded) ? [owner.edgeKey] : []));
 }
 
 function corrupt(message: string, context: Readonly<Record<string, string | number>>): ConeRecordError {
@@ -166,9 +133,9 @@ function edgeIndexes(edgeKey: string): readonly SelectionIndex[] {
 function livenessChange(stored: ConeRecordSnapshot, empty: OrdinalBitmapBlock, pages: readonly ConeDotPage[]): ConeSelectionBlockChange {
   const before = stored.selectionBlock(LIVENESS_INDEX, empty.chunk, empty.block);
   if (before === null && !pages.some((page) => page.hasOwnedDot())) {
-    return { empty, before, after: null };
+    return { empty, before, after: null, proof: 'none' };
   }
-  return { empty, before, after: pages.reduce((block, page) => block.withPage(page), before ?? empty) };
+  return { empty, before, after: pages.reduce((block, page) => block.withPage(page), before ?? empty), proof: 'none' };
 }
 
 /**
@@ -194,5 +161,5 @@ function membershipChange(stored: ConeRecordSnapshot, { empty, added, replaced }
     });
   }
   const kept = replaced.reduce((block, ordinal) => block.withoutOrdinal(ordinal), before ?? empty);
-  return { empty, before, after: added.reduce((block, ordinal) => block.withOrdinal(ordinal), kept) };
+  return { empty, before, after: added.reduce((block, ordinal) => block.withOrdinal(ordinal), kept), proof: 'none' };
 }

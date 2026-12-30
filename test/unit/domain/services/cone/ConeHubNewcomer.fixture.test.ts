@@ -101,7 +101,8 @@ function countSelectionWrites(staged: readonly ConeRecord[]): Pick<DirectoryWrit
   const blocks = new Map<string, number>();
   for (const block of staged.filter((record) => record instanceof OrdinalBitmapBlock)) {
     const set = block.chunk.segment.kind;
-    const name = `${block.index.toString()} ${set}`;
+    // Every property key and byte content share one directory for each OR-Set (#1293).
+    const name = `${block.index.isPresence() ? 'presence' : block.index.toString()} ${set}`;
     const [address] = directoryRoots({ index: block.index, set });
     indexNames.set(address.directory, name);
     count(blocks, name);
@@ -171,13 +172,16 @@ function hubWrites(writer: string, writes: number): Map<string, number> {
 }
 
 describe('hub-newcomer regression fixture (#816, #1347)', () => {
-  it('a newcomer that sorts first updates only its affected directories, with 0, 1 or 8 property keys on the hub (S2 indexes none)', async () => {
+  // The K-bound of presence (#1293), with the newcomer's own node and the listed writers on the same keys, is in ConePresenceDirectoryBound.test.ts.
+  it('a newcomer that sorts first updates only its affected directories, and any number of property keys on the hub adds one shared presence directory', async () => {
     const count = grows(incoming(), edgeChunk(NEWCOMER));
     const expected = hubWrites(NEWCOMER, count);
     for (const keys of [0, 1, PROPERTY_KEYS]) {
       const { store, root } = await listedHub();
       const { records } = await directoryRecordsOf(store, root, entry(NEWCOMER, [intoHub(NEWCOMER, 1), ...properties(keys)]));
-      expect(records, `${String(keys)} property keys`).toEqual(expected);
+      // The hub's own dot is the only position: its first property gives the presence directory its two root buckets.
+      const presence: [string, number][] = keys === 0 ? [] : [['presence node', 2]];
+      expect(records, `${String(keys)} property keys`).toEqual(new Map([...expected, ...presence]));
     }
   });
 
@@ -192,7 +196,7 @@ describe('hub-newcomer regression fixture (#816, #1347)', () => {
 
   it('later writes by a listed writer rewrite no directory record while they stay in its blocks of indexes where it already has entries', async () => {
     const hub = await listedHub();
-    let { root } = await directoryRecordsOf(hub.store, hub.root, entry(NEWCOMER, [intoHub(NEWCOMER, 1)]));
+    let { root } = await directoryRecordsOf(hub.store, hub.root, entry(NEWCOMER, [intoHub(NEWCOMER, 1), ...properties(PROPERTY_KEYS)]));
     for (let counter = 2; counter <= 20; counter += 1) {
       const writer = counter % 2 === 0 ? NEWCOMER : listed(LISTED);
       const next = await directoryRecordsOf(hub.store, root, entry(writer, [intoHub(writer, counter + 2, 'n-shared'), ...properties(PROPERTY_KEYS)]));

@@ -16,6 +16,7 @@ import { compareStrings } from '../../types/conflict/validation.ts';
 import { reducePatches } from '../JoinReducer.ts';
 import createStrandCoordinator from './createStrandCoordinator.ts';
 import { TickReceipt } from '../../types/TickReceipt.ts';
+import type ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
 import type Patch from '../../types/Patch.ts';
 import type ConflictAnalysisRequest from './ConflictAnalysisRequest.ts';
 import type ConflictPipelineContext from './ConflictPipelineContext.ts';
@@ -163,12 +164,13 @@ function buildPatchFrames(entries: Array<{ patch: Patch; sha: string }>): PatchF
 
 /**
  * Replays all patches through the reducer and attaches the resulting receipts to each frame.
+ * Each patch passes `admission`, the policy of the analyzed host, before it is reduced (#1643).
  */
-export function attachReceipts(patchFrames: PatchFrame[]): void {
+export function attachReceipts(patchFrames: PatchFrame[], admission: ReferenceAdmissionPolicy): void {
   const reduced = reducePatches(
     patchFrames.map(({ patch, sha }) => ({ patch, sha })),
     undefined,
-    { receipts: true },
+    { receipts: true, admission },
   ) as { receipts: TickReceipt[] };
   for (let i = 0; i < patchFrames.length; i++) {
     const frame = patchFrames[i];

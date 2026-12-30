@@ -96,8 +96,10 @@ describe('CheckpointTailAdmissionBinding (#819, F-23)', () => {
     CheckpointTailAdmissionBinding.bind(source, ReferenceAdmissionPolicy.CURRENT);
 
     expect(() => CheckpointTailAdmissionBinding.bind(source, OPEN_ADMISSION)).toThrow(WarpError);
+    expect(CheckpointTailAdmissionBinding.of(source)).toBe(ReferenceAdmissionPolicy.CURRENT);
     expect(() => CheckpointTailAdmissionBinding.bind(source, OPEN_ADMISSION))
       .toThrow(expect.objectContaining({ code: SOURCE_ERROR, context: { field: 'admission', reason: 'already-bound' } }));
+    expect(CheckpointTailAdmissionBinding.of(source)).toBe(ReferenceAdmissionPolicy.CURRENT);
     expect(() => CheckpointTailAdmissionBinding.bind(source, ReferenceAdmissionPolicy.CURRENT))
       .toThrow(expect.objectContaining({ code: SOURCE_ERROR, context: { field: 'admission', reason: 'already-bound' } }));
     expect(CheckpointTailAdmissionBinding.of(source)).toBe(ReferenceAdmissionPolicy.CURRENT);

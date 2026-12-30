@@ -35,7 +35,7 @@ extends EntityAdmissionInventoryPort {
   readonly #journal: PatchJournalPort;
   readonly #admission: ReferenceAdmissionPolicy;
 
-  /** `admission` is the runtime's owned-reference policy; the production policy when absent. */
+  /** `admission` is the runtime's owned-reference policy; the closed policy when absent. */
   constructor(options: { readonly journal: PatchJournalPort; readonly admission?: ReferenceAdmissionPolicy }) {
     super();
     if (options.journal === null || options.journal === undefined) {
@@ -44,7 +44,7 @@ extends EntityAdmissionInventoryPort {
         'E_ENTITY_ADMISSION_INVENTORY_JOURNAL',
       );
     }
-    const admission = options.admission ?? ReferenceAdmissionPolicy.CURRENT;
+    const admission = ReferenceAdmissionPolicy.orClosed(options.admission);
     if (!(admission instanceof ReferenceAdmissionPolicy)) {
       throw new WarpError(
         'Entity admission inventory requires a reference admission policy',

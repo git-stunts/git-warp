@@ -22,11 +22,18 @@
  * The "tick" corresponds to a patch's Lamport timestamp. The `since` option
  * filters out patches with Lamport timestamps below the threshold.
  *
+ * ## Owned-reference admission
+ *
+ * The replay runs owned-reference admission (#819, #1313) under the
+ * policy that the runtime injects: on each patch before any of its ops is
+ * applied, and on a checkpoint state before the replay starts from it.
+ *
  * @module domain/services/TemporalQuery
  * @see Paper IV - Echo and the WARP Core (CTL* temporal logic on histories)
  */
 
-import { createEmptyState, cloneState, join as joinPatch } from './JoinReducer.ts';
+import { createEmptyState, cloneState, applyFast } from './JoinReducer.ts';
+import ReferenceAdmissionPolicy from './ReferenceAdmissionPolicy.ts';
 import WarpState from './state/WarpState.ts';
 import type Patch from '../types/Patch.ts';
 
@@ -65,7 +72,12 @@ interface ReplayParams {
   since: number;
   nodeId: string;
   predicate: (snapshot: NodeSnapshot) => boolean;
+  /** The owned-reference policy that each replayed patch passes (#1313). */
+  admission: ReferenceAdmissionPolicy;
 }
+
+/** Where a replay starts: an empty state, or a checkpoint state and the first patch after it. */
+type ReplayStart = { state: WarpState; startIdx: number; checkpointMaxLamport: number | null };
 
 /**
  * Checks if a value is a non-null object.
@@ -173,7 +185,7 @@ async function _tryCheckpointStart(
   loadCheckpoint: () => Promise<Checkpoint | null>,
   allPatches: PatchEntry[],
   since: number,
-): Promise<{ state: WarpState; startIdx: number; checkpointMaxLamport: number | null }> {
+): Promise<ReplayStart> {
   const ck = await loadCheckpoint();
   const usable = ck !== null && ck.maxLamport <= since;
   if (!usable) {
@@ -195,10 +207,10 @@ function patchLamport(patch: Patch): number {
  * Replays patches for the `always` operator, checking the predicate at each tick.
  */
 function _replayAlways(opts: ReplayParams & { nodeEverExisted: boolean }): boolean {
-  const { state, allPatches, startIdx, since, nodeId, predicate } = opts;
+  const { state, allPatches, startIdx, since, nodeId, predicate, admission } = opts;
   let seen = opts.nodeEverExisted;
   for (const { patch, sha } of allPatches.slice(startIdx)) {
-    joinPatch(state, patch, sha);
+    applyFast(state, patch, sha, admission);
 
     if (patchLamport(patch) < since) {
       continue;
@@ -219,9 +231,9 @@ function _replayAlways(opts: ReplayParams & { nodeEverExisted: boolean }): boole
  * Replays patches for the `eventually` operator, short-circuiting on first match.
  */
 function _replayEventually(opts: ReplayParams): boolean {
-  const { state, allPatches, startIdx, since, nodeId, predicate } = opts;
+  const { state, allPatches, startIdx, since, nodeId, predicate, admission } = opts;
   for (const { patch, sha } of allPatches.slice(startIdx)) {
-    joinPatch(state, patch, sha);
+    applyFast(state, patch, sha, admission);
 
     if (patchLamport(patch) < since) {
       continue;
@@ -244,16 +256,21 @@ function _replayEventually(opts: ReplayParams): boolean {
 export class TemporalQuery {
   private readonly _loadAllPatches: () => Promise<PatchEntry[]>;
   private readonly _loadCheckpoint: (() => Promise<Checkpoint | null>) | null;
+  private readonly _admission: ReferenceAdmissionPolicy;
 
   /**
    * Creates a TemporalQuery with patch-loading and optional checkpoint functions.
+   * `admission` is the runtime's owned-reference policy; the replay runs
+   * admission under it (#1313); an absent policy is a closed one.
    */
   constructor(options: {
     loadAllPatches: () => Promise<PatchEntry[]>;
     loadCheckpoint?: () => Promise<Checkpoint | null>;
+    admission?: ReferenceAdmissionPolicy;
   }) {
     this._loadAllPatches = options.loadAllPatches;
     this._loadCheckpoint = options.loadCheckpoint ?? null;
+    this._admission = ReferenceAdmissionPolicy.orClosed(options.admission);
   }
 
   /**
@@ -293,7 +310,10 @@ export class TemporalQuery {
       return boundary.returnValue;
     }
 
-    return _replayAlways({ state, allPatches, startIdx, since, nodeId, predicate, nodeEverExisted: boundary.nodeEverExisted });
+    return _replayAlways({
+      state, allPatches, startIdx, since, nodeId, predicate,
+      admission: this._admission, nodeEverExisted: boundary.nodeEverExisted,
+    });
   }
 
   /**
@@ -331,7 +351,7 @@ export class TemporalQuery {
       return true;
     }
 
-    return _replayEventually({ state, allPatches, startIdx, since, nodeId, predicate });
+    return _replayEventually({ state, allPatches, startIdx, since, nodeId, predicate, admission: this._admission });
   }
 
   /**
@@ -351,6 +371,9 @@ export class TemporalQuery {
    * the remaining same-tick patches. Checkpoint creators MUST guarantee the
    * all-or-nothing inclusion property for any given Lamport tick.
    *
+   * A start that comes from a checkpoint passes owned-reference
+   * admission as a saved state (#819 F-14, #1313).
+   *
    * @param allPatches - All patches in causal order
    * @param since - Minimum Lamport tick
    * @returns Start state, start index, and checkpoint max lamport
@@ -358,10 +381,18 @@ export class TemporalQuery {
   private async _resolveStart(
     allPatches: PatchEntry[],
     since: number,
-  ): Promise<{ state: WarpState; startIdx: number; checkpointMaxLamport: number | null }> {
+  ): Promise<ReplayStart> {
     if (since > 0 && this._loadCheckpoint !== null) {
-      return await _tryCheckpointStart(this._loadCheckpoint, allPatches, since);
+      return this._admittedStart(await _tryCheckpointStart(this._loadCheckpoint, allPatches, since));
     }
     return { state: createEmptyState(), startIdx: 0, checkpointMaxLamport: null };
+  }
+
+  /** Admits the state of a start that a checkpoint gave; a start with no checkpoint is empty and holds no fact. */
+  private _admittedStart(start: ReplayStart): ReplayStart {
+    if (start.checkpointMaxLamport !== null) {
+      this._admission.requireState(start.state.references);
+    }
+    return start;
   }
 }

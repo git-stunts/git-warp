@@ -78,7 +78,7 @@ export default class FrontierDerivationService {
     this.#lane = options.lane;
     this.#store = options.store;
     this.#feed = options.feed;
-    this.#admission = options.admission ?? ReferenceAdmissionPolicy.CURRENT;
+    this.#admission = ReferenceAdmissionPolicy.orClosed(options.admission);
     this.#directory = options.directory ?? SelectionDirectoryLayout.CURRENT;
     this.#anchorDerivation = options.anchorDerivation ?? null;
     Object.freeze(this);

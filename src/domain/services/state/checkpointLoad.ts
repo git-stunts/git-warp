@@ -64,10 +64,10 @@ export async function loadCheckpoint(
   checkpointStore: CheckpointStorePort,
   checkpointSha: string,
   expectedGraphName?: string,
-  admission: ReferenceAdmissionPolicy = ReferenceAdmissionPolicy.CURRENT,
+  admission?: ReferenceAdmissionPolicy,
 ): Promise<LoadedCheckpoint> {
   const checkpoint = await checkpointStore.loadCheckpoint(checkpointSha, expectedGraphName);
-  admission.requireState(checkpoint.state.references);
+  ReferenceAdmissionPolicy.orClosed(admission).requireState(checkpoint.state.references);
   return {
     state: checkpoint.state,
     frontier: checkpoint.frontier,
@@ -93,7 +93,7 @@ export type MaterializeIncrementalOptions = {
     fromSha: string | null,
     toSha: string,
   ) => Promise<Array<{ patch: Patch; sha: string }>>;
-  /** Owned-reference admission for the checkpoint state and each patch (#819, F-8); the production policy when absent. */
+  /** Owned-reference admission for the checkpoint state and each patch (#819, F-8); the closed policy when absent. */
   admission?: ReferenceAdmissionPolicy;
 };
 
@@ -118,8 +118,9 @@ export async function materializeIncremental({
   checkpointSha,
   targetFrontier,
   patchLoader,
-  admission = ReferenceAdmissionPolicy.CURRENT,
+  admission: injected,
 }: MaterializeIncrementalOptions): Promise<WarpState> {
+  const admission = ReferenceAdmissionPolicy.orClosed(injected);
   const checkpoint = await unlessStaleCheckpoint(loadCheckpoint(checkpointStore, checkpointSha, graphName, admission));
   const checkpointFrontier = checkpoint?.frontier ?? new Map<string, string>();
 
