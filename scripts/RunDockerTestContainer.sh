@@ -325,7 +325,14 @@ if [[ "${GIT_WARP_DOCKER_GHA_CACHE:-0}" == 1 ]]; then
     preparation_pid=$!
   fi
   # `run --build` hides the build steps; a separate build prints each step, CACHED or not (#1227).
-  "${compose[@]}" build test
+  if [[ "${GIT_WARP_DOCKER_GHA_CACHE_WRITE:-0}" == 1 || "${GIT_WARP_DOCKER_SINGLE_RUN:-0}" == 1 ]]; then
+    "${compose[@]}" build test
+  else
+    # The image stays on this host, so Docker does not compress it. That took 22 s of 277 s (#1662).
+    # Bake reads files outside the working directory only by permission: here the copied context.
+    docker buildx bake --allow "fs.read=$(cd "$context" && pwd -P)" --progress plain --file "$ROOT/docker/docker-compose.yml" --file "$ROOT/docker/docker-compose.gha-cache.yml" \
+      --set "test.output=type=image,name=docker.io/library/$project-test:latest,compression=uncompressed,unpack=true" test
+  fi
   "${compose[@]}" run --detach --no-deps ${mounts[@]+"${mounts[@]}"} --name "$container" test sleep infinity >/dev/null
   created=1
   if [[ -n "$preparation_pid" ]]; then

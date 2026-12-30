@@ -115,6 +115,16 @@ describe('Docker test image layer cache', () => {
     expect(steps[3]).toContain("if: ${{ steps.plan.outputs.mode != 'docs' && matrix.shard == 1 && steps.dependencies.outputs.cache-hit != 'true' }}\n");
   });
 
+  // Oracle: git-stunts/git-warp#1662. The compressed export took 32 s of type-firewall-docker in run 52845805345.
+  it('exports an image that stays on the host without compression, and lets the cache writer use Compose', () => {
+    const runner = repositoryText('scripts/RunDockerTestContainer.sh');
+
+    expect(runner).toContain('if [[ "${GIT_WARP_DOCKER_GHA_CACHE_WRITE:-0}" == 1 || "${GIT_WARP_DOCKER_SINGLE_RUN:-0}" == 1 ]]; then\n    "${compose[@]}" build test\n  else\n');
+    expect(runner).toContain('--set "test.output=type=image,name=docker.io/library/$project-test:latest,compression=uncompressed,unpack=true" test\n');
+    // Bake may read the copy of the tracked files, and no other directory outside the checkout.
+    expect(runner.match(/--allow [^\n]*?(?= --progress)/gu)).toEqual(['--allow "fs.read=$(cd "$context" && pwd -P)"']);
+  });
+
   // Oracle: git-stunts/git-warp#1662. The plan gives shard 1 the coverage tests that read dist/, so only that job builds it.
   it('builds the distribution in each test container but those of coverage shards 2 and up', () => {
     const workflow = repositoryText(CI_WORKFLOW);

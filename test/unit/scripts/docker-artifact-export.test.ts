@@ -60,6 +60,9 @@ case "$1" in
     if [[ "$*" == *" down "* ]]; then echo "$*" > "$TRACE.down"; fi
     echo fixture-container
     ;;
+  buildx)
+    [[ "$2" == bake && "$*" == *"-test:latest,compression=uncompressed,unpack=true test" ]] || { echo "Unexpected build: $*" >&2; exit 94; }
+    ;;
   exec)
     if [[ "$*" == *"tar "* || "$*" == *"sh -euf -s"* ]]; then cat >/dev/null; exit; fi
     if [[ "$3" == mkdir ]]; then mkdir -p "$COPIED/\${5#/app/}"; exit; fi
