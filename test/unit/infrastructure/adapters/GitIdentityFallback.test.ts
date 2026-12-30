@@ -19,6 +19,11 @@ const IDENTITY_ENV_KEYS = [
   'GIT_COMMITTER_EMAIL',
 ] as const;
 
+/** What plumbing rejects with when Git exits with `code`, or ends without one. */
+function gitFailure(code: number | null): Error {
+  return Object.assign(new Error(`Git command failed with code ${String(code)}`), { details: { code, stderr: '' } });
+}
+
 function emptyStream(): CollectableStream {
   return {
     collect: async () => await Promise.resolve(''),
@@ -112,13 +117,31 @@ describe('GitIdentityFallback (#1454)', () => {
     expect(readConfig).not.toHaveBeenCalledWith('user.email');
   });
 
+  it.each<[string, Error]>([
+    ['ended without an exit code', gitFailure(null)],
+    ['ended with a fatal exit', gitFailure(128)],
+    ['failed for another reason', new Error('spawn failed')],
+  ])('commits nothing when the Git config read %s (#1645)', async (_name, failure) => {
+    await withoutProcessIdentityEnv(async () => {
+      const executeStream = vi.fn(async (_options: GitPlumbingStreamOptions) => await Promise.resolve(emptyStream()));
+      const plumbing = attachGitIdentityFallback({
+        emptyTree: '4b825dc642cb6eb9a060e54bf8d69288fbee4904',
+        execute: vi.fn().mockRejectedValue(failure),
+        executeStream,
+      });
+
+      await expect(plumbing.executeStream({ args: ['commit-tree', plumbing.emptyTree] })).rejects.toBe(failure);
+      expect(executeStream).not.toHaveBeenCalled();
+    });
+  });
+
   it('reads Git config on commit-tree and injects fallback only for missing keys', async () => {
     await withoutProcessIdentityEnv(async () => {
       const execute = vi.fn(async (options: GitPlumbingExecuteOptions): Promise<string> => {
         if (options.args[2] === 'user.name') {
           return await Promise.resolve('  Alice  \n');
         }
-        return await Promise.reject(new Error('exit 1'));
+        return await Promise.reject(gitFailure(1));
       });
       const executeStream = vi.fn(async (_options: GitPlumbingStreamOptions) => await Promise.resolve(emptyStream()));
       const plumbing: GitPlumbing = {
@@ -152,7 +175,7 @@ describe('GitIdentityFallback (#1454)', () => {
         if (options.args[2] === 'user.email') {
           return await Promise.resolve('alice@example.test\n');
         }
-        return await Promise.reject(new Error('exit 1'));
+        return await Promise.reject(gitFailure(1));
       });
       const configuredCommit: GitPlumbingStreamOptions = { args: ['commit-tree', plumbing.emptyTree] };
       await plumbing.executeStream(configuredCommit);
