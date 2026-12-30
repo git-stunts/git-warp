@@ -142,6 +142,18 @@ describe('ConeSelectionPager over edges: it opens only what the selection needs 
     expect([count(families, 'selection'), count(families, 'edge'), count(families, 'node')]).toEqual([2 + blocks, opened.length, nodes]);
   });
 
+  it('opens only the matching edges of a label across three chunks', async () => {
+    const targets = [['a', 65_535], ['b', 65_536], ['c', 131_072]] as const;
+    const fixture = await folded(
+      ['w1', ...['hub', 'a', 'b', 'c'].map((nodeId, position) => nodeAdd(nodeId, 'w1', position + 1)), ...targets.map(([to, counter]) => link(to, 'w1', counter))],
+      ['w1', set('a', 'since'), set('c', 'since')],
+    );
+    const opened = watch(fixture, ['a', 'c'].map((to) => edgeKey(to)));
+    expect((await page(pagerOf(fixture, { label: LABEL, properties: ['since'] }))).ids).toEqual(['links:a', 'links:c']);
+    // The two roots, and the label and `since` block of each chunk; the address page, the edge and the nodes of each match.
+    expect([count(opened, 'selection'), count(opened, 'dot'), count(opened, 'edge'), count(opened, 'node'), opened.length]).toEqual([2 + 6, 2, 2, 3, 15]);
+  });
+
   it('is refused by that store when it opens an edge outside the selection', async () => {
     const fixture = await edges();
     watch(fixture, [edgeKey('a')]);

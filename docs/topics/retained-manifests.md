@@ -160,7 +160,7 @@ Layout 9 changes no directory record, and adds the edge posting records to the s
 
 _Table 5. Page limits of the selection records. The codec rejects any stored record outside them._
 
-The codec decodes a block bitset by length and bit position only; no WASM code reads stored selection records. `npm run test:selection-memory` folds two generated histories under a 384 MiB container limit and reports the peak staged records and the peak RSS. The `roaring-wasm` conditions of the #816 decision record (D10) apply to the bitmaps that later slices build in memory, not to stored blocks.
+The codec decodes a block bitset by length and bit position only; no WASM code reads stored selection records. `npm run test:selection-memory` folds two generated histories under a 384 MiB container limit. Then it opens the store again and pages through node and edge selections that few and most elements match. It reports the peak staged records, the peak RSS and the elements of each selection. A selection read intersects the stored blocks themselves and builds no bitmap in WASM memory, so the `roaring-wasm` conditions of the #816 decision record (D10) apply to nothing today.
 
 **Neighbourhood reads.** `ConeReader.neighbourhoodRecords` reads a node's live incident edges through the plane, in two passes: one for `out/<node>`, one for `in/<node>`. Each pass reads the index's directory over the edge OR-Set (both roots, then the hash tree's descendants), then the blocks that the masks mark, in one batch. It reads each member's dot page (#815) and resolves the member to every edge its dot tagged: one edge, or two or more for a legacy dot that tagged several ([#1022](https://github.com/git-stunts/git-warp/issues/1022)). It keeps the edges that start (for `out`) or end (for `in`) at the node, then opens the record of each kept edge, once, and keeps the live ones. A member none of whose edges starts or ends at the node refuses with `E_CONE_RECORD_CORRUPT` before liveness is decided, and so does a member that no add tagged or an edge whose record is absent. A label read checks the label the same way. No Roaring or WASM code is involved. Each pass gives its edges in ordinal order of their first representative, so the result does not depend on fold order. The neighbourhood's `selectionKeys` name every directory record, block, dot page and edge record the read opened, including a requested hash or ordinal root that was absent; the neighbourhood reuses those edge records and does not read them again.
 
@@ -247,7 +247,7 @@ A selection plane that refuses is corrupt or of an unknown geometry; a normal fo
 
 ### Presence blocks
 
-Layout 10 ([#1293](https://github.com/git-stunts/git-warp/issues/1293), S3 of [#816](https://github.com/git-stunts/git-warp/issues/816)) adds one index for each property key and one index for byte content. `Optic(view).nodesWith()` reads the node blocks, see [Select nodes by what they have](optic-reads.md#select-nodes-by-what-they-have). `Optic(view).edgesWith()` reads the edge blocks and the `label` blocks, see [Select edges by what they have](optic-reads.md#select-edges-by-what-they-have). The tests read both with `test/helpers/retained/PresenceSelectionReader.ts`. They hold which elements show a key, never a property value.
+Layout 10 ([#1293](https://github.com/git-stunts/git-warp/issues/1293), S3 of [#816](https://github.com/git-stunts/git-warp/issues/816)) adds one index for each property key and one index for byte content. `Optic(view).nodesWith()` reads the node blocks, see [Select nodes by what they have](optic-reads.md#select-nodes-by-what-they-have). `Optic(view).edgesWith()` reads the edge blocks and the `label` blocks, see [Select edges by what they have](optic-reads.md#select-edges-by-what-they-have). They hold which elements show a key, never a property value.
 
 **Members.** An element holds a register from its first write, and shows it while the register is not cleared and not older than the element's removal or re-add. Table 9c gives the members for the `_content` register, which feeds two indexes.
 
@@ -261,7 +261,7 @@ _Table 9c. The two indexes of the `_content` register. Size and MIME registers a
 
 - A node is a member on every add-dot, also a removed one, whether or not the node is alive. A read intersects the block with the `live` block. So a node removal writes no edge block, and a register that is newer than the removal needs no second write when the node comes back.
 - An edge is a member on its representatives, only while the edge itself is alive. A read must not intersect these with the `live` block, because a representative can be dead while its edge lives. The read checks both endpoints before it opens the edge record.
-- A legacy dot that two elements tagged ([#1022](https://github.com/git-stunts/git-warp/issues/1022)) stays a member while one of them shows the key. A selection read decides each of them from its record. It rules out an edge with another label by its key. The test reader needs one owner, so it refuses such a member with `E_RETAINED_ADDRESS_DUPLICATE`.
+- A legacy dot that two elements tagged ([#1022](https://github.com/git-stunts/git-warp/issues/1022)) stays a member while one of them shows the key. A selection read decides each of them from its record. It rules out an edge with another label by its key.
 
 **Which blocks exist.** An element that holds a register gives that index a block at each of its add-dots, also when the register is cleared. The registers and the add-dots only grow, so the blocks that exist do not depend on fold order. A set and a clear that wins over it write the same keys, the same bytes and the same records root in both fold orders. The block that shows nothing stays as an empty record.
 
@@ -302,14 +302,14 @@ Table 9f gives the mean write against `779f4504a`, the last commit before S3.
 
 _Table 9f. Write cost of the presence indexes, with F1 at 5,000 patches. The property blocks are almost the whole difference. No representative workload reaches the stop rule of +10%._
 
-A read of one key opens the directory, probes one block for each marked position, and then reads the `live` blocks (nodes only), the address pages of the members, the endpoint records (edges only) and the record of each visible owner once. Table 9g gives the record counts for 300 nodes in one block (`ConePresenceRead.test.ts`). The store of that test refuses every record of a node that does not match.
+A read of one key opens the directory, probes one block for each marked position, and then reads the `live` blocks (nodes only), the address pages of the members, the endpoint records (edges only) and the record of each visible owner once. It resolves up to 64 members in one step, and each step reads the address pages of its members, so two steps can read one page. Table 9g gives the record counts for 300 nodes in one block (`ConeNodeSelectionPager.test.ts`). The store of that test refuses every record of a node that does not match.
 
 | Key | Directory records | Block hits | Block misses | `live` blocks | Address pages | Owner records |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Absent | 2 | 0 | 1 | 0 | 0 | 0 |
 | Cleared on every owner | 2 | 1 | 0 | 0 | 0 | 0 |
 | On 4 nodes, one of them removed | 2 | 1 | 0 | 1 | 2 | 3 |
-| On every node, one of them removed | 2 | 1 | 0 | 1 | 2 | 299 |
+| On every node, one of them removed | 2 | 1 | 0 | 1 | 6 | 299 |
 
 _Table 9g. Read cost of a presence selection. The work before the owner records follows the marked positions, not the number of nodes._
 

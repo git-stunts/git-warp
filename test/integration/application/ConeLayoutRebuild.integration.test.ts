@@ -8,7 +8,7 @@ import { resolveConeWrites, resolveWarpStorage } from '../../../src/application/
 import { Dot } from '../../../src/domain/crdt/Dot.ts';
 import GraphOrdinal from '../../../src/domain/retained/GraphOrdinal.ts';
 import OrdinalAddressResolver from '../../helpers/retained/OrdinalAddressResolver.ts';
-import PresenceSelectionReader from '../../helpers/retained/PresenceSelectionReader.ts';
+import selectedIds from '../../helpers/selectedIds.ts';
 import OrdinalBitmapBlock from '../../../src/domain/retained/OrdinalBitmapBlock.ts';
 import OrdinalGeometry from '../../../src/domain/retained/OrdinalGeometry.ts';
 import RetainedGraphManifest from '../../../src/domain/retained/RetainedGraphManifest.ts';
@@ -649,9 +649,8 @@ it('refuses a complete layout-9 head, which has no presence blocks, and rebuilds
   // The repeated fold gives the records that the uninterrupted layout-10 folds wrote, presence records included.
   await withCone(source, async (lane, store) => {
     const basis = await advance(lane);
-    const reader = new PresenceSelectionReader(store);
-    for (const index of [SelectionIndex.property('title'), SelectionIndex.content()]) {
-      expect((await reader.select(basis.root, 'node', index)).owners).toEqual(['source']);
+    for (const criteria of [{ properties: ['title'] }, { content: true }]) {
+      expect(await selectedIds({ store, root: basis.root }, 'node', criteria)).toEqual(['source']);
     }
   });
   expect(git(source, ['cat-file', 'blob', `${HEAD.ref()}:layout`])).toBe(CONE_TRIE_LAYOUT.trimEnd());
