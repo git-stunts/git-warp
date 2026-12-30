@@ -171,7 +171,7 @@ describe('LogicalIndexBuildService.buildStream output', () => {
   });
 
   it('counts only the shards that it emits when an earlier build left an empty meta shard', async () => {
-    const existingMeta = { ee: { nodeToGlobal: [], nextLocalId: 0 } };
+    const existingMeta = { ee: { nodeToGlobal: {}, nextLocalId: 0 } };
 
     const { stream, receipt } = new LogicalIndexBuildService().buildStream(ringState(), { existingMeta });
     const metaShards = (await stream.collect()).filter((shard) => shard instanceof MetaShard);
