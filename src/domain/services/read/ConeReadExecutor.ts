@@ -40,6 +40,9 @@ import type { default as ReadPageSession, SessionPageRun } from './ReadPageSessi
 import ReadPageSessions from './ReadPageSessions.ts';
 import ConeNeighbourhoodCursor from './ConeNeighbourhoodCursor.ts';
 import ConeNeighbourhoodPager from './ConeNeighbourhoodPager.ts';
+import ConeNodeSelectionPager from './ConeNodeSelectionPager.ts';
+import NodeSelectionCursor from './NodeSelectionCursor.ts';
+import type ReadPager from './ReadPager.ts';
 import ConeTraversalPager from './ConeTraversalPager.ts';
 import type { PhysicalReadGuardOptions } from './PhysicalReadGuard.ts';
 import EdgesAroundRule from './EdgesAroundRule.ts';
@@ -55,11 +58,18 @@ import {
   resolveTraversalCapture,
   type TraversalCapture,
 } from './TraversalCaptureOutcome.ts';
+import NodeSelectionQuestion from '../../api/NodeSelectionQuestion.ts';
 import EdgesAroundQuestion from '../../api/EdgesAroundQuestion.ts';
 import type PageContinuation from '../../api/PageContinuation.ts';
 import PagedOpticQuestion from '../../api/PagedOpticQuestion.ts';
 import ReadAccounting from '../../api/ReadAccounting.ts';
 import TraversalQuestion from '../../api/TraversalQuestion.ts';
+
+/** The questions that this executor answers one page at a time. */
+type PagedQuestion = EntityInventoryQuestion | NodeSelectionQuestion | EdgesAroundQuestion | TraversalQuestion;
+
+/** The cone a read opened, and the basis it reads. */
+type OpenedCone = { readonly cone: ConeLaneBasis; readonly basis: ConeBasis };
 
 const BINDING_MISMATCH = 'continuation-binding-mismatch';
 const TRAVERSAL_GRANT_REQUIRED = 'access-denied: traversal requires an explicit valid aperture grant';
@@ -110,6 +120,7 @@ export default class ConeReadExecutor {
   readonly #captureTraversal: (() => Promise<TraversalCapture>) | null;
   readonly #acquisitionGuard: AcquisitionAndExtensionGuardOptions | undefined;
   readonly #traversalGuard: PhysicalReadGuardOptions;
+  readonly #selectionGuard: PhysicalReadGuardOptions | undefined;
   readonly #logger: LoggerPort;
   readonly #sessions = new ReadPageSessions();
 
@@ -125,6 +136,7 @@ export default class ConeReadExecutor {
     readonly captureTraversal?: () => Promise<TraversalCapture>;
     readonly acquisitionGuard?: AcquisitionAndExtensionGuardOptions;
     readonly traversalGuard?: PhysicalReadGuardOptions;
+    readonly selectionGuard?: PhysicalReadGuardOptions;
     readonly logger?: LoggerPort;
   }) {
     this.#retention = fields.retention;
@@ -137,6 +149,7 @@ export default class ConeReadExecutor {
     this.#captureTraversal = fields.captureTraversal ?? null;
     this.#acquisitionGuard = fields.acquisitionGuard;
     this.#traversalGuard = fields.traversalGuard ?? {};
+    this.#selectionGuard = fields.selectionGuard;
     this.#logger = fields.logger ?? nullLogger;
     Object.freeze(this);
   }
@@ -144,7 +157,7 @@ export default class ConeReadExecutor {
   async read(asked: ConeReadRequest): Promise<OpticObservation> {
     const { onSettled, question } = asked;
     if (!answerable(question)) {
-      throw new OpticQuestionError('A cone read answers a node, node property, edge, edges-around or traversal question');
+      throw new OpticQuestionError('A cone read answers a node, node property, edge, edges-around, node selection or traversal question');
     }
     const admitted = await this.#admit(asked, question);
     if (admitted instanceof OpticReceipt) {
@@ -332,33 +345,36 @@ export default class ConeReadExecutor {
     return decision instanceof WarpReadGrant ? decision : null;
   }
 
-  async #pagedExecution(run: GrantedRead & { question: EntityInventoryQuestion | EdgesAroundQuestion | TraversalQuestion }, opened: { readonly cone: ConeLaneBasis; readonly basis: ConeBasis }, retainedRevision: string | null): Promise<OpticExecution | OpticReceipt> {
-    const { request, question, grant } = run;
-    const first = { retainedRevision, request, budget: grant.budget, spent: ReadAccounting.NONE };
+  async #pagedExecution(run: GrantedRead & { readonly question: PagedQuestion }, opened: OpenedCone, retainedRevision: string | null): Promise<OpticExecution | OpticReceipt> {
+    const { question } = run;
+    const start = async <Position>(pager: ReadPager<Position>, cursor: Position) => await this.#firstOfSession(run, { opened, retainedRevision, pager, cursor });
     if (question instanceof EntityInventoryQuestion) {
-      return await this.#firstInventoryPage({ ...run, question }, opened, retainedRevision);
+      return await start(this.#inventoryPager(run.request.graph, opened), 0);
     }
     if (question instanceof EdgesAroundQuestion) {
-      const pager = new ConeNeighbourhoodPager({ ...opened, subject: question.subject, rule: EdgesAroundRule.INSTANCE });
-      const failure = await this.#pinRoot(pager, opened);
-      if (failure !== null) { return run.receipt.failed(failure); }
-      return new PagerSession({ ...first, cursor: ConeNeighbourhoodCursor.START, pager }).execution(this.#pageRun({ ...run, question, first: request }));
+      return await start(new ConeNeighbourhoodPager({ ...opened, subject: question.subject, rule: EdgesAroundRule.INSTANCE }), ConeNeighbourhoodCursor.START);
     }
-    const pager = new ConeTraversalPager({ ...opened, aperture: question.aperture, guard: this.#traversalGuard });
-    const failure = await this.#pinRoot(pager, opened);
-    if (failure !== null) { return run.receipt.failed(failure); }
-    return new PagerSession({ ...first, cursor: TraversalCursor.START, pager }).execution(this.#pageRun({ ...run, question, first: request }));
+    if (question instanceof NodeSelectionQuestion) {
+      return await start(new ConeNodeSelectionPager({ ...opened, selection: question.selection, guard: this.#selectionGuard }), NodeSelectionCursor.START);
+    }
+    return await start(new ConeTraversalPager({ ...opened, aperture: question.aperture, guard: this.#traversalGuard }), TraversalCursor.START);
   }
 
-  async #firstInventoryPage(run: GrantedRead & { readonly question: EntityInventoryQuestion }, opened: { readonly cone: ConeLaneBasis; readonly basis: ConeBasis }, retainedRevision: string | null): Promise<OpticExecution | OpticReceipt> {
+  #inventoryPager(graph: string, opened: OpenedCone): ConeInventoryPager {
     if (!this.#createId) { throw new OpticQuestionError('Inventory identity provider is unavailable'); }
-    const { request, question, grant } = run;
-    const cursor = new MeteredAdmissionInventory(opened.cone.reader, opened.basis);
-    const pager = new ConeInventoryPager(cursor, request.graph, this.#createId);
+    return new ConeInventoryPager(new MeteredAdmissionInventory(opened.cone.reader, opened.basis), graph, this.#createId);
+  }
+
+  /** Pins the basis for the session's pages, and starts the session at `cursor`. */
+  async #firstOfSession<Position>(run: GrantedRead & { readonly question: PagedQuestion }, session: {
+    readonly opened: OpenedCone; readonly retainedRevision: string | null; readonly pager: ReadPager<Position>; readonly cursor: Position;
+  }): Promise<OpticExecution | OpticReceipt> {
+    const { request, grant } = run;
+    const { opened, retainedRevision, pager, cursor } = session;
     const failure = await this.#pinRoot(pager, opened);
     if (failure !== null) { return run.receipt.failed(failure); }
-    const session = new PagerSession({ retainedRevision, request, budget: grant.budget, spent: ReadAccounting.NONE, cursor: 0, pager });
-    return session.execution(this.#pageRun({ ...run, question, first: request }));
+    return new PagerSession({ retainedRevision, request, budget: grant.budget, spent: ReadAccounting.NONE, cursor, pager })
+      .execution(this.#pageRun({ ...run, first: request }));
   }
 
   async #pinRoot(owner: object, opened: { readonly cone: ConeLaneBasis; readonly basis: ConeBasis }): Promise<string | null> {
@@ -432,8 +448,8 @@ function answerable(question: OpticQuestion): question is AnswerableQuestion {
   return pagedQuestion(question) || question instanceof StructuralObserver || question instanceof WitnessSequenceQuestion || ConeExactReader.answers(question);
 }
 
-function pagedQuestion(question: OpticQuestion): question is EntityInventoryQuestion | EdgesAroundQuestion | TraversalQuestion {
-  return question instanceof EntityInventoryQuestion || question instanceof EdgesAroundQuestion || question instanceof TraversalQuestion;
+function pagedQuestion(question: OpticQuestion): question is PagedQuestion {
+  return question instanceof EntityInventoryQuestion || question instanceof NodeSelectionQuestion || question instanceof EdgesAroundQuestion || question instanceof TraversalQuestion;
 }
 
 function boundAdmission(read: AdmissionRead, identity: string): AdmissionRead {

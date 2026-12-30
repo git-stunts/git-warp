@@ -1,0 +1,290 @@
+import CompleteCoverage from '../../api/CompleteCoverage.ts';
+import type NodeSelection from '../../api/NodeSelection.ts';
+import OpticReading from '../../api/OpticReading.ts';
+import { Dot } from '../../crdt/Dot.ts';
+import ConeRecordError from '../../errors/ConeRecordError.ts';
+import SelectionPhysicalGuardError from '../../errors/SelectionPhysicalGuardError.ts';
+import type GraphOrdinal from '../../retained/GraphOrdinal.ts';
+import OrdinalAddressPage from '../../retained/OrdinalAddressPage.ts';
+import OrdinalBitmapBlock, { LIVENESS_INDEX } from '../../retained/OrdinalBitmapBlock.ts';
+import type OrdinalChunk from '../../retained/OrdinalChunk.ts';
+import OrdinalGeometry from '../../retained/OrdinalGeometry.ts';
+import type SelectionDirectoryEntry from '../../retained/SelectionDirectoryEntry.ts';
+import SelectionGeometry from '../../retained/SelectionGeometry.ts';
+import SelectionIndex from '../../retained/SelectionIndex.ts';
+import { compareStrings } from '../../utils/StringComparison.ts';
+import type ConeBasis from '../cone/ConeBasis.ts';
+import ConeElementPresence from '../cone/ConeElementPresence.ts';
+import type ConeLaneBasis from '../cone/ConeLaneBasis.ts';
+import type ConeNodeRecord from '../cone/ConeNodeRecord.ts';
+import ConePluralityReader from '../cone/ConePluralityReader.ts';
+import ConeRecordKey from '../cone/ConeRecordKey.ts';
+import type ConeRecordSnapshot from '../cone/ConeRecordSnapshot.ts';
+import ConeSelectionMembership from '../cone/ConeSelectionMembership.ts';
+import ConeDirectoryChunks from './ConeDirectoryChunks.ts';
+import NodeSelectionCursor from './NodeSelectionCursor.ts';
+import PhysicalReadGuard, { type PhysicalReadGuardOptions } from './PhysicalReadGuard.ts';
+import ReadBudgetExhausted from './ReadBudgetExhausted.ts';
+import ReadBudgetStop from './ReadBudgetStop.ts';
+import { valueByteLength } from './ReadingByteSize.ts';
+import type ReadMeter from './ReadMeter.ts';
+import ReadPager, { type PageEnd } from './ReadPager.ts';
+
+type Scope = {
+  readonly cone: Pick<ConeLaneBasis, 'reader' | 'directory'>;
+  readonly basis: ConeBasis;
+  readonly selection: NodeSelection;
+  readonly guard?: PhysicalReadGuardOptions | undefined;
+};
+
+/** One page: its size, its two meters, where it started, and the position after the last node it emitted. */
+type Page = {
+  readonly size: number;
+  readonly meter: ReadMeter;
+  readonly guard: PhysicalReadGuard;
+  readonly from: NodeSelectionCursor;
+  position: NodeSelectionCursor;
+  emitted: number;
+};
+
+/** The members of one block that every index read so far shares, as offsets in the block; null before the first index. */
+type SharedBlock = { readonly block: number; readonly offsets: readonly number[] | null };
+
+/** One add of the intersection, and the record and presence of each node it tagged. */
+type Member = { readonly ordinal: GraphOrdinal; readonly owners: readonly Owner[] };
+type Owner = { readonly record: ConeNodeRecord; readonly presence: ConeElementPresence };
+
+type Selected = AsyncGenerator<OpticReading, PageEnd<NodeSelectionCursor> | null, undefined>;
+
+const READING_RECORDS = 1;
+/** The adds whose address pages and node records one step reads together. */
+const MEMBER_BATCH = 64;
+
+/**
+ * Pages through the live nodes that meet a selection, under one fixed basis (#816 S4). It
+ * walks the shared presence directory of the node OR-Set. For each chunk it reads the marked
+ * blocks of the first index, then the blocks of the next index only where the intersection is
+ * not empty, and last the `live` blocks. It then resolves the shared ordinals through their
+ * address pages and opens the records of the nodes they name. So it opens no address page and
+ * no node record outside the intersection, and it keeps the blocks of one chunk and the
+ * records of one batch.
+ *
+ * It intersects the stored 1,024-bit blocks themselves. It builds no Roaring bitmap in WASM
+ * memory, so there is none to dispose.
+ *
+ * A node has one ordinal for each live add, and is emitted at the first of them, so nodes come
+ * by writer and then counter of that add, the same in every fold order. A dot that two nodes
+ * tagged (#1022) carries the bits of both, so the record decides which of them meets the
+ * selection.
+ *
+ * The observer is charged one record and the canonical bytes of the reading for each node, and
+ * nothing else: the directory is shared by every property key, so a charge for a storage record
+ * would show activity on keys the question does not name. The `PhysicalReadGuard` counts every
+ * record the page asks for. After its full size a page looks for one more node, so it continues
+ * only if there is one.
+ *
+ * `E_CONE_RECORD_CORRUPT` refuses an index that disagrees with the records: a member without a
+ * `live` block, an address or a node record, and a member that no record supports.
+ */
+export default class ConeNodeSelectionPager extends ReadPager<NodeSelectionCursor> {
+  readonly #scope: Scope;
+  readonly #indexes: readonly [SelectionIndex, ...SelectionIndex[]];
+  readonly #addresses = OrdinalGeometry.dotPages();
+
+  constructor(scope: Scope) {
+    super();
+    this.#scope = Object.freeze({ ...scope });
+    this.#indexes = indexesOf(scope.selection);
+    Object.freeze(this);
+  }
+
+  /** Emits at most `size` readings from `from`, charging what the observer sees to `meter`. */
+  async *page(from: NodeSelectionCursor, size: number, meter: ReadMeter): AsyncGenerator<OpticReading, PageEnd<NodeSelectionCursor>, undefined> {
+    const guard = new PhysicalReadGuard(this.#scope.guard, () => new SelectionPhysicalGuardError());
+    const page: Page = { size, meter, guard, from, position: from, emitted: 0 };
+    const start = from.chunk(SelectionGeometry.chunks());
+    const chunks = new ConeDirectoryChunks({
+      directory: { index: this.#indexes[0], set: 'node' }, layout: this.#scope.cone.directory,
+      read: async (keys) => await this.#records(page, keys), cursor: 'Node selection cursor',
+    }).from(start === null ? null : { chunk: start, path: null });
+    let next = await chunks.next();
+    while (next.done !== true) {
+      const end = yield* this.#chunk(page, next.value.entry);
+      if (end !== null) {
+        return end;
+      }
+      next = await chunks.next();
+    }
+    return next.value === null ? CompleteCoverage.INSTANCE : new ReadBudgetStop(page.position);
+  }
+
+  async *#chunk(page: Page, entry: SelectionDirectoryEntry): Selected {
+    const offsets = await this.#intersection(page, entry);
+    if (offsets instanceof ReadBudgetExhausted) {
+      return new ReadBudgetStop(page.position);
+    }
+    let at = 0;
+    while (at < offsets.length) {
+      // One more than the page can still emit, to learn whether it continues.
+      const batch = offsets.slice(at, at + Math.min(MEMBER_BATCH, page.size - page.emitted + 1));
+      const members = await this.#members(page, batch.map((offset) => entry.chunk.ordinalAt(offset)));
+      if (members instanceof ReadBudgetExhausted) {
+        return new ReadBudgetStop(page.position);
+      }
+      const end = yield* this.#emit(page, members);
+      if (end !== null) {
+        return end;
+      }
+      at += batch.length;
+    }
+    return null;
+  }
+
+  /** The chunk offsets that every index of the selection and the `live` index share, from the page's start on. */
+  async #intersection(page: Page, entry: SelectionDirectoryEntry): Promise<readonly number[] | ReadBudgetExhausted> {
+    const { chunk } = entry;
+    const span = chunk.geometry.blockSpan;
+    const first = page.from.firstOffset(chunk);
+    let shared: readonly SharedBlock[] = entry.blocks().filter((block) => (block + 1) * span > first).map((block) => ({ block, offsets: null }));
+    for (const index of [...this.#indexes, LIVENESS_INDEX]) {
+      if (shared.length === 0) {
+        return [];
+      }
+      const probes = shared.map(({ block }) => OrdinalBitmapBlock.empty(index, chunk, block));
+      const stored = await this.#records(page, probes.map((probe) => probe.key()));
+      if (stored instanceof ReadBudgetExhausted) {
+        return stored;
+      }
+      shared = shared.flatMap((block) => sharedWith(block, blockOf(stored, { index, chunk, block: block.block })));
+    }
+    return shared.flatMap(({ block, offsets }) => (offsets ?? []).map((offset) => block * span + offset)).filter((offset) => offset >= first);
+  }
+
+  /** The nodes each ordinal's add tagged. It reads the address pages of the batch, and then the record of each node once. */
+  async #members(page: Page, ordinals: readonly GraphOrdinal[]): Promise<readonly Member[] | ReadBudgetExhausted> {
+    const pages = await this.#records(page, distinct(ordinals.map((ordinal) => OrdinalAddressPage.keyOf(ordinal, this.#addresses))));
+    if (pages instanceof ReadBudgetExhausted) {
+      return pages;
+    }
+    const tagged = ordinals.map((ordinal) => ({ ordinal, nodeIds: this.#nodeIds(pages, ordinal) }));
+    const records = await this.#records(page, distinct(tagged.flatMap(({ nodeIds }) => nodeIds.map((nodeId) => ConeRecordKey.forNode(nodeId)))));
+    if (records instanceof ReadBudgetExhausted) {
+      return records;
+    }
+    return tagged.map(({ ordinal, nodeIds }) => this.#member(ordinal, nodeIds.map((nodeId) => requireNode(records, nodeId, ordinal))));
+  }
+
+  #nodeIds(pages: ConeRecordSnapshot, ordinal: GraphOrdinal): readonly string[] {
+    const page = pages.dotPage('node', ordinal.writerId, this.#addresses.pageIndexOf(ordinal.counter));
+    return ConeSelectionMembership.taggedOwners(new OrdinalAddressPage(this.#addresses, page), ordinal, this.#indexes[0]);
+  }
+
+  /** The member at `ordinal`. The fold set each of its bits for a node that the add tagged, so a bit that no record supports is corrupt. */
+  #member(ordinal: GraphOrdinal, records: readonly ConeNodeRecord[]): Member {
+    const dot = ordinal.dot();
+    const owners = records.map((record) => ({ record, presence: ConeElementPresence.of(record) }));
+    const unsupported = this.#indexes.find((index) => !owners.some(({ presence }) => presence.carries(index, dot)));
+    if (unsupported !== undefined) {
+      throw corrupt('Selection index names a node whose record does not show it', { index: unsupported.toString(), ordinal: ordinal.toString() });
+    }
+    if (!records.some((record) => record.liveDots().has(Dot.encode(dot)))) {
+      throw corrupt('Selection index names a live add that its node record does not hold', { index: LIVENESS_INDEX.toString(), ordinal: ordinal.toString() });
+    }
+    return { ordinal, owners };
+  }
+
+  /** Emits the selected nodes of a batch, each at its first live add. */
+  *#emit(page: Page, members: readonly Member[]): Generator<OpticReading, PageEnd<NodeSelectionCursor> | null, undefined> {
+    for (const { ordinal, owners } of members) {
+      for (const { record } of owners.filter((owner) => this.#selects(owner, ordinal) && !page.from.passed(ordinal, owner.record.nodeId))) {
+        if (page.emitted === page.size) {
+          return page.position;
+        }
+        if (!page.meter.chargeReading(READING_RECORDS, valueByteLength({ subject: record.nodeId, present: true }))) {
+          return new ReadBudgetStop(page.position);
+        }
+        page.emitted += 1;
+        page.position = NodeSelectionCursor.past(ordinal, record.nodeId);
+        yield readingOf(record);
+      }
+    }
+    return null;
+  }
+
+  /** True when the node meets the whole selection and `ordinal` is its first live add. */
+  #selects({ record, presence }: Owner, ordinal: GraphOrdinal): boolean {
+    return firstLiveAdd(record) === Dot.encode(ordinal.dot()) && this.#indexes.every((index) => presence.shows(index));
+  }
+
+  /** Reads cone records at the session's basis, unless the read was cancelled. The guard counts them first. */
+  async #records(page: Page, keys: readonly ConeRecordKey[]): Promise<ConeRecordSnapshot | ReadBudgetExhausted> {
+    if (page.meter.cancelled) {
+      return ReadBudgetExhausted.INSTANCE;
+    }
+    page.guard.admit(keys.length);
+    return await this.#scope.cone.reader.records(this.#scope.basis.root, keys);
+  }
+}
+
+/** The presence indexes of a selection: one for each property key, then byte content. */
+function indexesOf(selection: NodeSelection): readonly [SelectionIndex, ...SelectionIndex[]] {
+  const [first, ...rest] = [
+    ...selection.properties.map((key) => SelectionIndex.property(key)),
+    ...(selection.content ? [SelectionIndex.content()] : []),
+  ];
+  if (first === undefined) {
+    throw new ConeRecordError('A node selection names at least one presence index');
+  }
+  return Object.freeze([first, ...rest]);
+}
+
+/**
+ * The stored block of an index, null when the index has none there. The shared directory marks
+ * a position for any property key, so a presence index can have no block at it. The add of
+ * every presence member has an owner, so a `live` block must be there.
+ */
+function blockOf(stored: ConeRecordSnapshot, at: { readonly index: SelectionIndex; readonly chunk: OrdinalChunk; readonly block: number }): OrdinalBitmapBlock | null {
+  const { index, chunk, block } = at;
+  const found = stored.selectionBlock(index, chunk, block);
+  if (found === null && index.equals(LIVENESS_INDEX)) {
+    throw corrupt('Presence block has members at a position without a liveness block', { chunk: chunk.toString(), block });
+  }
+  return found;
+}
+
+/** The offsets both hold, or nothing when they share none. */
+function sharedWith({ block, offsets }: SharedBlock, stored: OrdinalBitmapBlock | null): readonly SharedBlock[] {
+  const members = stored?.offsets() ?? [];
+  const held = new Set(offsets ?? members);
+  const both = members.filter((offset) => held.has(offset));
+  return both.length === 0 ? [] : [{ block, offsets: both }];
+}
+
+function distinct(keys: readonly ConeRecordKey[]): readonly ConeRecordKey[] {
+  return [...new Map(keys.map((key) => [key.toString(), key])).values()];
+}
+
+function requireNode(records: ConeRecordSnapshot, nodeId: string, ordinal: GraphOrdinal): ConeNodeRecord {
+  const record = records.storedNode(nodeId);
+  if (record === null) {
+    throw corrupt('Selection index names a node whose record is absent', { nodeId, ordinal: ordinal.toString() });
+  }
+  return record;
+}
+
+/** The first live add of a node in walk order, encoded; undefined for a node that is not alive. */
+function firstLiveAdd(record: ConeNodeRecord): string | undefined {
+  const [first] = [...record.liveDots()].map((encoded) => Dot.decode(encoded))
+    .sort((left, right) => compareStrings(left.writerId, right.writerId) || left.counter - right.counter);
+  return first === undefined ? undefined : Dot.encode(first);
+}
+
+/** The reading that the node question gives for a live node. */
+function readingOf(record: ConeNodeRecord): OpticReading {
+  const lifecycle = ConePluralityReader.node(record);
+  return new OpticReading({ subject: record.nodeId, key: null, present: true, value: null, plurality: lifecycle === null ? [] : [lifecycle] });
+}
+
+function corrupt(message: string, context: Readonly<Record<string, string | number>>): ConeRecordError {
+  return new ConeRecordError(message, { code: 'E_CONE_RECORD_CORRUPT', context });
+}
