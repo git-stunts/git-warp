@@ -60,11 +60,6 @@ export default class CheckpointTailNodeScan {
     return this.#adds.length > 0;
   }
 
-  /** Whether the tail removes a dot, of this node or of another one. */
-  removesDots(): boolean {
-    return this.#dots.removesDots();
-  }
-
   touchesLifecycle(): boolean {
     return this.#adds.length > 0 || this.#removes.length > 0;
   }
