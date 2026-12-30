@@ -210,6 +210,7 @@ describe('MaterializationHandle', () => {
       coordinate: exactCoordinate(),
       roots: materializationRoots(),
       stateHash: 'state-hash',
+      holdsOwnedFacts: false,
       retention: retentionWitness(bundle),
     });
 
@@ -217,6 +218,21 @@ describe('MaterializationHandle', () => {
     expect(handle.bundle).toBe(bundle);
     expect(handle.retention.handle.equals(bundle)).toBe(true);
     expect(Object.isFrozen(handle)).toBe(true);
+  });
+
+  it('refuses to leave open whether its history holds owned facts (#1657)', () => {
+    const bundle = bundleHandle('no-answer');
+
+    expect(() => new MaterializationHandle({
+      laneName: 'events',
+      bundle,
+      coordinate: exactCoordinate(),
+      roots: materializationRoots(),
+      stateHash: null,
+      // @ts-expect-error a handle must answer; an absent answer is not a clean one
+      holdsOwnedFacts: undefined,
+      retention: retentionWitness(bundle),
+    })).toThrow(expect.objectContaining({ code: 'E_MATERIALIZATION_HANDLE' }));
   });
 
   it('marks a partial materialization by omitting a whole-state hash', () => {
@@ -227,6 +243,7 @@ describe('MaterializationHandle', () => {
       coordinate: exactCoordinate(),
       roots: materializationRoots(),
       stateHash: null,
+      holdsOwnedFacts: false,
       retention: retentionWitness(bundle),
     });
 
@@ -364,6 +381,7 @@ function materializationHandle(): MaterializationHandle {
     coordinate: exactCoordinate(),
     roots: materializationRoots(),
     stateHash: 'state-hash',
+    holdsOwnedFacts: false,
     retention: retentionWitness(bundle),
   });
 }
@@ -377,7 +395,7 @@ function resolutionOptions(): Record<string, object | string | number | (() => P
   };
 }
 
-function handleOptions(): Record<string, object | string> {
+function handleOptions(): Record<string, object | string | boolean> {
   const bundle = bundleHandle('materialization');
   return {
     laneName: 'events',
@@ -385,6 +403,7 @@ function handleOptions(): Record<string, object | string> {
     coordinate: exactCoordinate(),
     roots: materializationRoots(),
     stateHash: 'state-hash',
+    holdsOwnedFacts: false,
     retention: retentionWitness(bundle),
   };
 }

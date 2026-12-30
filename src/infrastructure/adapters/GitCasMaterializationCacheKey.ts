@@ -39,10 +39,12 @@ export default class GitCasMaterializationCacheKey {
     return `v${String(schemaVersion)}:${digest}`;
   }
 
+  /** Names the owned-reference mark (#1657), so a build that writes or reads no mark shares no entry with this one. */
   async currentPrefix(): Promise<string> {
     const digest = await this.#digest({
       schemaVersion: MATERIALIZATION_DESCRIPTOR_SCHEMA_VERSION,
       admissionEpoch: DERIVED_BASIS_ADMISSION_EPOCH,
+      ownedReferenceMark: true,
       laneName: this.#laneName,
     }, 'lane digest');
     return `v${String(MATERIALIZATION_DESCRIPTOR_SCHEMA_VERSION)}:${digest}:`;

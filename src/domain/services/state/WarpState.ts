@@ -191,11 +191,12 @@ export default class WarpState {
 
   /**
    * LWW-max clear: records a cleared register tombstone for an already-encoded
-   * key if the incoming event wins the last-writer-wins comparison.
+   * key if the incoming event wins the last-writer-wins comparison. The
+   * tombstone keeps `previous`, the previous-version link of the clear (#1652).
    */
-  clearPropLWW(encodedKey: string, eventId: EventId): void {
+  clearPropLWW(encodedKey: string, eventId: EventId, previous?: readonly EventId[]): void {
     const current = this.prop.get(encodedKey);
-    const winner = lwwMax(current, LWWRegister.clear<PropValue>(eventId));
+    const winner = lwwMax(current, LWWRegister.clear<PropValue>(eventId, previous));
     this.prop.set(encodedKey, winner);
   }
 

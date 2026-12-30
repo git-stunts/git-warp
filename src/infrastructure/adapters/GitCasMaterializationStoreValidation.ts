@@ -1,4 +1,5 @@
 import MaterializationCoordinate from '../../domain/materialization/MaterializationCoordinate.ts';
+import MaterializationOwnedReferenceMark from '../../domain/materialization/MaterializationOwnedReferenceMark.ts';
 import MaterializationRoots from '../../domain/materialization/MaterializationRoots.ts';
 import WarpError from '../../domain/errors/WarpError.ts';
 import type { RetainMaterializationRequest } from '../../ports/MaterializationStorePort.ts';
@@ -10,6 +11,7 @@ export function requireRetainRequest(request: RetainMaterializationRequest): voi
   requireCoordinate(request.coordinate);
   requireRetainRoots(request);
   requireRetainStateHash(request);
+  MaterializationOwnedReferenceMark.forRetention(request);
 }
 
 function requireRetainRoots(request: RetainMaterializationRequest): void {

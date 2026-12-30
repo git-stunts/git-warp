@@ -18,6 +18,7 @@ import ConeNodeRecord from '../../../src/domain/services/cone/ConeNodeRecord.ts'
 import EdgeAdd from '../../../src/domain/types/ops/EdgeAdd.ts';
 import NodeAdd from '../../../src/domain/types/ops/NodeAdd.ts';
 import NodePropSet from '../../../src/domain/types/ops/NodePropSet.ts';
+import PropertyClear from '../../../src/domain/types/ops/PropertyClear.ts';
 import NodeRemove from '../../../src/domain/types/ops/NodeRemove.ts';
 import { WARP_WRITER_LIMIT } from '../../../src/application/WarpWriteComposition.ts';
 import HubHistory, { EXISTING_WRITER_WRITES, hubWriter } from '../../performance/selection-cost/HubHistory.ts';
@@ -42,6 +43,26 @@ const byName = (name: string, f1Count = 60): SelectionWorkload => {
 
 /** A clock that never moves: the bytes and pages measure the same, and every latency is 0. */
 const still = (): number => 0;
+
+/** The bytes that the link of `last` adds to its write, after one set of `x.k`. */
+async function linkCost(last: NodePropSet | PropertyClear): Promise<number> {
+  const rewrite = new SelectionWorkload({
+    name: 'rewrite', role: 'representative', window: 1,
+    patches: () => {
+      const minted = new PatchMint();
+      return [minted.patch('a', [new NodeAdd('x', minted.dot('a'))]), minted.patch('a', [new NodePropSet('x', 'k', 1)]), minted.patch('a', [last])];
+    },
+  });
+  const withLink = await measureWorkload(rewrite, still);
+  const unlinked = vi.spyOn(ConeWriteBasis.prototype, 'nodePropertyPrevious').mockReturnValue(undefined);
+  try {
+    const withoutLink = await measureWorkload(rewrite, still);
+    expect(unlinked).toHaveBeenCalled();
+    return withLink.total - withoutLink.total;
+  } finally {
+    unlinked.mockRestore();
+  }
+}
 
 const opsOf =(patches: Iterable<PatchEntry>): string[] => [...patches].flatMap((entry) => entry.patch.ops.map((op) => op.constructor.name));
 
@@ -262,21 +283,11 @@ describe('selection cost workloads (#816 ledger)', () => {
     expect(linked.sha).toBe(first.sha);
     expect(linked.patch.ops[0]).toMatchObject({ value: 0, previous: [] });
 
-    const rewrite = new SelectionWorkload({
-      name: 'rewrite', role: 'representative', window: 1,
-      patches: () => {
-        const minted = new PatchMint();
-        return [minted.patch('a', [new NodeAdd('x', minted.dot('a'))]), ...[1, 2].map((value) => minted.patch('a', [new NodePropSet('x', 'k', value)]))];
-      },
-    });
-    const withLink = await measureWorkload(rewrite, still);
-    const unlinked = vi.spyOn(ConeWriteBasis.prototype, 'nodePropertyPrevious').mockReturnValue(undefined);
-    try {
-      const withoutLink = await measureWorkload(rewrite, still);
-      expect(unlinked).toHaveBeenCalled();
-      expect(withLink.total - withoutLink.total).toBeGreaterThan('0'.repeat(40).length);
-    } finally {
-      unlinked.mockRestore();
+    // A link to one event holds its commit id (40 bytes), and its other fields and framing stay below 24 bytes.
+    for (const last of [new NodePropSet('x', 'k', 2), new PropertyClear('x', 'k')]) {
+      const cost = await linkCost(last);
+      expect(cost).toBeGreaterThan(40);
+      expect(cost).toBeLessThan(64);
     }
   });
 

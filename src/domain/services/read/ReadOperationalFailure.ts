@@ -10,6 +10,7 @@ import HistoricalBasisUnavailableError from '../../errors/HistoricalBasisUnavail
 import InvalidWriterRefNamespaceError from '../../errors/InvalidWriterRefNamespaceError.ts';
 import PersistenceError from '../../errors/PersistenceError.ts';
 import RecoveryBudgetError from '../../errors/RecoveryBudgetError.ts';
+import SelectionPhysicalGuardError from '../../errors/SelectionPhysicalGuardError.ts';
 import TraversalPhysicalGuardError from '../../errors/TraversalPhysicalGuardError.ts';
 import StrandError from '../../errors/StrandError.ts';
 import SyncError from '../../errors/SyncError.ts';
@@ -49,13 +50,19 @@ const HISTORY_FAILURES: ReadonlySet<string> = new Set(['E_SYNC_PATCH_HISTORY']);
  * only while opening.
  */
 export default function readOperationalFailure(error: Error, phase: 'opening' | 'reading'): string | null {
-  if (error instanceof TraversalPhysicalGuardError) { return TraversalPhysicalGuardError.CAUSE; }
   if (!(error instanceof WarpError)) { return null; }
+  const guard = physicalGuardFailure(error);
+  if (guard !== null) { return guard; }
   if (isDirectOperationalFailure(error)) {
     return error.code;
   }
   const codes = failureCodes(error);
   return codes === null ? substrateFailure(error, phase) : codeIn(error, codes);
+}
+
+function physicalGuardFailure(error: WarpError): string | null {
+  if (error instanceof SelectionPhysicalGuardError) { return SelectionPhysicalGuardError.CAUSE; }
+  return error instanceof TraversalPhysicalGuardError ? TraversalPhysicalGuardError.CAUSE : null;
 }
 
 function isDirectOperationalFailure(error: WarpError): boolean {

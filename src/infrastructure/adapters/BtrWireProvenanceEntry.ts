@@ -69,6 +69,7 @@ type BtrWireOperation =
     readonly type: 'PropertyClear';
     readonly node: string;
     readonly key: string;
+    readonly previous?: readonly BtrWireEvent[];
   }
   | {
     readonly type: 'BlobValue';
