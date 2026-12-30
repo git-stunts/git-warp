@@ -5,12 +5,15 @@ import EdgeRecord from '../../graph/EdgeRecord.ts';
 import NodeRecord from '../../graph/NodeRecord.ts';
 import { encodeEdgeKey } from '../KeyCodec.ts';
 import NodeRemovalObservation from '../NodeRemovalObservation.ts';
+import type { EventId } from '../../utils/EventId.ts';
+import { canonicalPreviousEvents } from '../../utils/previousEvents.ts';
 import { compareStrings } from '../../utils/StringComparison.ts';
 import type ConeBasis from './ConeBasis.ts';
 import type ConeEdgeRecord from './ConeEdgeRecord.ts';
 import type ConeNodeRecord from './ConeNodeRecord.ts';
 import ConeRecordKey from './ConeRecordKey.ts';
 import type ConeReader from './ConeReader.ts';
+import { requireAdmittedEvent } from './ConeRecordValidation.ts';
 import { hydrateConeState } from './ConeStateHydration.ts';
 import type ConeWriteTargets from './ConeWriteTargets.ts';
 
@@ -105,6 +108,25 @@ export default class ConeWriteBasis {
     return Object.freeze(keys.sort(compareStrings));
   }
 
+  /**
+   * The previous-version link of a write to property `key` of a node (#1334):
+   * the events of the versions that this basis holds for the register. They
+   * are the register the record holds (its last-writer-wins winner, also when
+   * it is a clear or belongs to a removed node) and each concurrent version
+   * that the record keeps. An empty link is a first write. `undefined` means
+   * that the write did not capture the node's registers, so it records no link.
+   */
+  nodePropertyPrevious(nodeId: string, key: string): readonly EventId[] | undefined {
+    const record = this.#registerOwners.get(nodeId);
+    return record === undefined ? undefined : heldVersions(record, key);
+  }
+
+  /** The previous-version link of a write to property `key` of an edge; `undefined` for an edge outside the targets. */
+  edgePropertyPrevious(edge: { readonly from: string; readonly to: string; readonly label: string; readonly key: string }): readonly EventId[] | undefined {
+    const record = this.#edges.get(encodeEdgeKey(edge.from, edge.to, edge.label));
+    return record === undefined ? undefined : heldVersions(record, edge.key);
+  }
+
   /** Whether a target edge is a live OR-Set member; an edge outside the targets is unobserved. */
   containsEdge(from: string, to: string, label: string): boolean {
     return this.#edges.get(encodeEdgeKey(from, to, label))?.isAlive() === true;
@@ -139,6 +161,13 @@ async function observeNode(
   }
   const neighbourhood = await fields.reader.neighbourhoodRecords(fields.basis.root, nodeId);
   return NodeRemovalObservation.fromState(neighbourhood.state(), nodeId);
+}
+
+/** The events of the versions that `record` holds for the register `key`, in event order. */
+function heldVersions(record: ConeNodeRecord | ConeEdgeRecord, key: string): readonly EventId[] {
+  const events = record.concurrency.register(key).members.map((member) => member.event);
+  const winner = requireAdmittedEvent(record.props.get(key)?.eventId, 'property register');
+  return canonicalPreviousEvents(winner === null ? events : [...events, winner]);
 }
 
 /** The nodes and edges whose reference records the targets read. */

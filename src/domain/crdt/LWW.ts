@@ -1,6 +1,7 @@
 import { compareEventIds, EventId } from '../utils/EventId.ts';
 import LegacyEventId from '../utils/LegacyEventId.ts';
 import CrdtError from '../errors/CrdtError.ts';
+import { optionalPreviousEvents } from '../utils/previousEvents.ts';
 
 /**
  * @fileoverview LWW Register - Last-Write-Wins with Total Ordering
@@ -77,6 +78,21 @@ export class LWWRegister<T> {
   readonly eventId: EventId | LegacyEventId;
   readonly value: T;
   readonly cleared: boolean;
+  /**
+   * The previous-version link of the write (#1334). Only `set` and `withValue`
+   * give it a value, on a register that they construct and have not returned yet.
+   */
+  #previous: readonly EventId[] | undefined = undefined;
+
+  /**
+   * The events of the versions that this write replaced (#1334). An empty
+   * array is a first write. `undefined` is a write that recorded no link (an
+   * old patch, a clear, or a register that a checkpoint restored): the earlier
+   * versions are then found by replay, and the absence proves nothing.
+   */
+  get previous(): readonly EventId[] | undefined {
+    return this.#previous;
+  }
 
   /**
    * Creates an LWW register.
@@ -92,10 +108,20 @@ export class LWWRegister<T> {
   }
 
   /**
-   * Creates an LWW register with the given EventId and value.
+   * Creates an LWW register with the given EventId and value. `previous` is
+   * the previous-version link of the write; omit it for a write without one.
    */
-  static set<V>(eventId: EventId | LegacyEventId, value: V): LWWRegister<V> {
-    return new LWWRegister(eventId, value, false);
+  static set<V>(eventId: EventId | LegacyEventId, value: V, previous?: readonly EventId[]): LWWRegister<V> {
+    const register = new LWWRegister(eventId, value, false);
+    register.#previous = optionalPreviousEvents(previous);
+    return register;
+  }
+
+  /** This register with another value: the same event, cleared mark and previous-version link. */
+  withValue<V>(value: V): LWWRegister<V> {
+    const register = new LWWRegister(this.eventId, value, this.cleared);
+    register.#previous = this.#previous;
+    return register;
   }
 
   /**

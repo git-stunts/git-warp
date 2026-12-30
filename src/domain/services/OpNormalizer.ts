@@ -181,18 +181,19 @@ function hydrateEdgeRemove(rawOp: OpLike): OpLike { // nosemgrep: ts-no-like-typ
 }
 
 function hydratePropSet(rawOp: OpLike): OpLike { // nosemgrep: ts-no-like-types -- 0025C
-  return new PropSet(
-    expectString(rawOp.node, rawOp.type, 'node'),
-    expectString(rawOp.key, rawOp.type, 'key'),
-    rawOp.value,
-  );
+  return new PropSet({
+    node: expectString(rawOp.node, rawOp.type, 'node'),
+    key: expectString(rawOp.key, rawOp.type, 'key'),
+    value: rawOp.value,
+    previous: rawOp.previous,
+  });
 }
 
 function hydrateNodePropSet(rawOp: OpLike): OpLike { // nosemgrep: ts-no-like-types -- 0025C
   if (!hasNodePropIdentity(rawOp)) {
     return rawOp;
   }
-  return new NodePropSet(rawOp.node, rawOp.key, rawOp.value);
+  return new NodePropSet({ node: rawOp.node, key: rawOp.key, value: rawOp.value, previous: rawOp.previous });
 }
 
 function hydratePropertyClear(rawOp: OpLike): OpLike { // nosemgrep: ts-no-like-types -- 0025C
@@ -212,6 +213,7 @@ function hydrateEdgePropSet(rawOp: OpLike): OpLike { // nosemgrep: ts-no-like-ty
     label: rawOp.label,
     key: rawOp.key,
     value: rawOp.value,
+    previous: rawOp.previous,
   });
 }
 
@@ -285,9 +287,9 @@ export function hydrateKnownDecodedOp(rawOp: OpLike): PatchOp { // nosemgrep: ts
 function normalizePropSet(rawPropSet: PropSet): CanonicalPatchOp {
   if (isLegacyEdgePropNode(rawPropSet.node)) {
     const { from, to, label } = decodeLegacyEdgePropNode(rawPropSet.node);
-    return new EdgePropSet({ from, to, label, key: rawPropSet.key, value: rawPropSet.value });
+    return new EdgePropSet({ from, to, label, key: rawPropSet.key, value: rawPropSet.value, previous: rawPropSet.previous });
   }
-  return new NodePropSet(rawPropSet.node, rawPropSet.key, rawPropSet.value);
+  return new NodePropSet({ node: rawPropSet.node, key: rawPropSet.key, value: rawPropSet.value, previous: rawPropSet.previous });
 }
 
 /**
@@ -314,6 +316,8 @@ export function normalizeRawOp(rawOp: OpLike): OpLike { // nosemgrep: ts-no-like
  * - Canonical `NodePropSet` → raw `PropSet`
  * - Canonical `EdgePropSet` → raw `PropSet` with legacy \x01-prefixed node
  * - All other op types pass through unchanged.
+ * - The previous-version link of a property op (#1334) goes with it; an op
+ *   without a link lowers to a `PropSet` without the field.
  *
  * In M13, this always produces legacy raw PropSet for property ops.
  * A future graph capability cutover (ADR 2) may allow emitting raw
@@ -321,14 +325,15 @@ export function normalizeRawOp(rawOp: OpLike): OpLike { // nosemgrep: ts-no-like
  */
 export function lowerCanonicalOp(canonicalOp: CanonicalPatchOp): PatchOp {
   if (canonicalOp.type === 'NodePropSet') {
-    return new PropSet(canonicalOp.node, canonicalOp.key, canonicalOp.value);
+    return new PropSet({ node: canonicalOp.node, key: canonicalOp.key, value: canonicalOp.value, previous: canonicalOp.previous });
   }
   if (canonicalOp.type === 'EdgePropSet') {
-    return new PropSet(
-      encodeLegacyEdgePropNode(canonicalOp.from, canonicalOp.to, canonicalOp.label),
-      canonicalOp.key,
-      canonicalOp.value,
-    );
+    return new PropSet({
+      node: encodeLegacyEdgePropNode(canonicalOp.from, canonicalOp.to, canonicalOp.label),
+      key: canonicalOp.key,
+      value: canonicalOp.value,
+      previous: canonicalOp.previous,
+    });
   }
   return canonicalOp;
 }

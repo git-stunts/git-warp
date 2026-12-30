@@ -27,6 +27,7 @@ import {
 } from "../types/PatchDiff.ts";
 import { compareEventIds, EventId } from "../utils/EventId.ts";
 import { advanceLifecycleEvent } from "./state/ElementLifecycle.ts";
+import { reportPreviousEvents } from "./ReceiptPreviousEvents.ts";
 import { recordClearedNode, recordSessionLifecycleOp, watchNodeClear } from "./ReducerSessionLifecycle.ts";
 import { accumulateDiff, snapshotForDiff, type ReplayDiffSnapshot } from "./ReducerSessionDiff.ts";
 import type { ReducerPropValue, ReducerSessionFrame } from "./ReducerSessionFrame.ts";
@@ -202,7 +203,7 @@ async function applyPatchInSession(
     const eventId = new EventId(patch.lamport, patch.writer, patchSha, i);
     if (mode === "receipt") {
       const outcome = await computeOutcome(frame, canonOp, eventId);
-      receiptOps.push(toReceiptOutcome(canonOp.receiptName, outcome));
+      receiptOps.push(reportPreviousEvents(toReceiptOutcome(canonOp.receiptName, outcome), canonOp, outcome));
     }
     const before = mode === "diff"
       ? await snapshotForDiff(frame, canonOp)
@@ -307,7 +308,7 @@ async function mutateInSession(
     return;
   }
   if (op instanceof NodePropSet) {
-    setProperty(frame.prop, encodePropKey(op.node, op.key), eventId, op.value);
+    setProperty(frame.prop, encodePropKey(op.node, op.key), eventId, op);
     return;
   }
   if (op instanceof PropertyClear) {
@@ -319,7 +320,7 @@ async function mutateInSession(
       frame.prop,
       encodeEdgePropKey(op.from, op.to, op.label, op.key),
       eventId,
-      op.value,
+      op,
     );
     return;
   }
@@ -352,10 +353,11 @@ function setProperty(
   prop: Map<string, LWWRegister<ReducerPropValue>>,
   storageKey: string,
   eventId: EventId,
-  value: ReducerPropInput,
+  write: NodePropSet | EdgePropSet,
 ): void {
   const current = prop.get(storageKey);
-  const next = LWWRegister.max(current, LWWRegister.set(eventId, normalizePropValue(value)));
+  // The register keeps the previous-version link of the write (#1334), as the in-memory reducer does.
+  const next = LWWRegister.max(current, LWWRegister.set(eventId, normalizePropValue(write.value), write.previous));
   prop.set(storageKey, next);
 }
 

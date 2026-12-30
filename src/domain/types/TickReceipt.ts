@@ -12,6 +12,7 @@
  */
 
 import WarpError from '../errors/WarpError.ts';
+import { EventId } from '../utils/EventId.ts';
 import { requireNonEmptyString } from '../utils/scalarValidation.ts';
 
 // ============================================================================
@@ -75,6 +76,19 @@ function validateOp(op: unknown, index: number): void { // nosemgrep: ts-no-unkn
   if (entry['reason'] !== undefined && typeof entry['reason'] !== 'string') {
     throw new WarpError(`ops[${index}].reason must be a string or undefined`, 'E_VALIDATION');
   }
+}
+
+/**
+ * Validates the previous-version link of an operation outcome (#1334) and
+ * returns a frozen copy. An empty array is a first write.
+ *
+ * @throws If the link is not an array of EventIds
+ */
+function frozenPreviousEvents(previous: readonly EventId[], i: number): readonly EventId[] {
+  if (!Array.isArray(previous) || !previous.every((event) => event instanceof EventId)) {
+    throw new WarpError(`ops[${i}].previous must be an array of EventIds or undefined`, 'E_VALIDATION');
+  }
+  return Object.freeze([...previous]);
 }
 
 /**
@@ -146,6 +160,13 @@ export type OpOutcome = {
   target: string;
   result: OpResult;
   reason?: string;
+  /**
+   * The previous-version link of an applied property set (#1334): the events
+   * of the versions that the write replaced. An empty array is a first write.
+   * The field is absent when the write recorded no link (an old patch), and on
+   * every other operation; the absence is never proof of a first write.
+   */
+  previous?: readonly EventId[];
 };
 
 /**
@@ -216,10 +237,13 @@ function assertOpsArray(ops: unknown): void { // nosemgrep: ts-no-unknown-outsid
  */
 function freezeOps(ops: OpOutcome[]): ReadonlyArray<Readonly<OpOutcome>> {
   return Object.freeze(
-    ops.map((o) => {
-      const entry: { op: string; target: string; result: OpResult; reason?: string } = { op: o.op, target: o.target, result: o.result };
+    ops.map((o, index) => {
+      const entry: OpOutcome = { op: o.op, target: o.target, result: o.result };
       if (o.reason !== undefined) {
         entry.reason = o.reason;
+      }
+      if (o.previous !== undefined) {
+        entry.previous = frozenPreviousEvents(o.previous, index);
       }
       return Object.freeze(entry);
     }),
