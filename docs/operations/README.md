@@ -601,7 +601,7 @@ The goal is less than 5 minutes from the start of a run to its last required che
 - `coverage-threshold` merges the reports without the test image, because it runs no test.
 - `npm run build` emits the JavaScript and the declarations at the same time. The declaration pass checks the types.
 
-The account runs at most 20 hosted jobs at the same time, and all runs of all its repositories share them. One full CI run starts 19 jobs at once, ten of them coverage shards and five of them integration shards, with two workers in each. So a second run at the same time waits for runners, and its time includes that wait. When you measure a run, report the wait of each job, which is the time from its creation to its start.
+The account runs at most 20 hosted jobs at the same time, and all runs of all its repositories share them. One full CI run starts 21 jobs at once, ten of them coverage shards and five of them integration shards, with two workers in each. So a second run at the same time waits for runners, and its time includes that wait. When you measure a run, report the wait of each job, which is the time from its creation to its start.
 
 ## Superseded CI runs
 

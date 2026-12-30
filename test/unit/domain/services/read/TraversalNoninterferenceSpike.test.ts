@@ -662,9 +662,9 @@ async function runModelC(fixture: FoldedFixture, scope: HiddenScope, pageSize: n
 
 type ModelRunner = (fixture: FoldedFixture, scope: HiddenScope, pageSize: number, budgetRecords: number) => Promise<RunOutcome>;
 
-async function runMatrix(modelTag: string, runner: ModelRunner): Promise<readonly MeasurementRow[]> {
+async function runMatrix(modelTag: string, runner: ModelRunner, scopes: readonly HiddenScope[] = SCOPE_CONFIGS.map(({ scope }) => scope)): Promise<readonly MeasurementRow[]> {
   const rows: MeasurementRow[] = [];
-  for (const { scope } of SCOPE_CONFIGS) {
+  for (const scope of scopes) {
     for (const schedule of SCHEDULES) {
       const zeroFixture = await fixtureOf(scope, schedule, 0);
       for (const pageSize of PAGE_SIZES) {
@@ -693,7 +693,7 @@ async function runMatrix(modelTag: string, runner: ModelRunner): Promise<readonl
     }
   }
   const unbounded: Array<{ readonly scope: HiddenScope; readonly schedule: WriterSchedule; readonly hidden: number; readonly records: number; readonly bytes: number; readonly physicalReads: number }> = [];
-  for (const { scope } of SCOPE_CONFIGS) {
+  for (const scope of scopes) {
     for (const schedule of SCHEDULES) {
       for (const hidden of HIDDEN_COUNTS) {
         const run = await runner(await fixtureOf(scope, schedule, hidden), scope, 2, 10_000);
@@ -715,10 +715,12 @@ describe('#1436 traversal noninterference design spike', () => {
     expect(labelSplit.hasOutADirectoryRoot).toBe(true);
   });
 
-  it('Model A, the shipped executor, leaked before #1437 and now matches its baseline in every row', async () => {
+  // One test for each scope: the whole matrix took 51 of its 60 seconds on a slow CI runner (#1662).
+  it.each(SCOPE_CONFIGS)('Model A, the shipped executor, leaked before #1437 and now matches its baseline in every row: $scope', async ({ scope }) => {
     // The spike measured the shipped pager as Model A, and it leaked. #1437 replaced that pager, so this matrix now witnesses the fix.
-    const rows = await runMatrix('SPIKE_1436_MODEL_A', runModelA);
+    const rows = await runMatrix('SPIKE_1436_MODEL_A', runModelA, [scope]);
 
+    expect(rows).toHaveLength(2 * 2 * 3 * 5);
     expect(rows.filter((r) => !r.matchesBaseline)).toEqual([]);
   });
 
