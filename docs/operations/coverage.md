@@ -36,14 +36,14 @@ A worker that still cannot start within Vitest's deadline remains a failed run. 
 
 ## Sharded coverage runs
 
-CI runs the coverage suite as shards (#1327). Nine shards run at the same time, each on its own runner of 4 CPUs with two instrumented workers:
+CI runs the coverage suite as shards (#1327). Ten shards run at the same time, each on its own runner of 4 CPUs with two instrumented workers:
 
 ```bash
-npm run test:coverage:shard -- 2/9
-npm run test:coverage:merge -- 9
+npm run test:coverage:shard -- 2/10
+npm run test:coverage:merge -- 10
 ```
 
-_Listing 1. One shard of a nine-shard run, and the merge of all nine._
+_Listing 1. One shard of a ten-shard run, and the merge of all ten._
 
 A full run (`npm run test:coverage` or `npm run test:coverage:ci`) keeps one worker. That bound came from a busy host, where four instrumented workers in a container of 2 CPUs did not start within Vitest's deadline (#882, #939). It is not a limit of the tests. A shard prints the largest memory that its processes held, as `test-memory: peak <n> GiB of <n> GiB (<n>%)`. Keep that share below 75%.
 
@@ -70,11 +70,11 @@ Give the directories of two or more runs to get the median of each file. The com
 
 ## Coverage evidence from CI
 
-A full coverage run takes about 27 minutes on a shared 4 GiB Docker VM, and CI already runs it for every change that is not docs-only. So the touched-line gate and ratchet raises read the CI report of the exact head instead of a local full run (#1297). In `.github/workflows/ci.yml`, the nine `coverage-shard` jobs and the `coverage-threshold` job check out the exact head (on a pull request, the pull request head, not `refs/pull/N/merge`). Each shard uploads its blob report as the artifact `coverage-shard-<head SHA>-<k>`, kept for one day. `coverage-threshold` fails unless every shard succeeded, merges the nine reports, records `git rev-parse HEAD` in `coverage/measured-commit.txt`, and uploads it with `coverage/coverage-final.json`, `coverage/clover.xml` and `coverage/coverage-summary.json` as the artifact `coverage-<head SHA>`. Only a successful merge, threshold check and touched-line gate with a matching commit, a summary with positive line totals and a Clover report containing file records can publish this 14-day artifact.
+A full coverage run takes about 27 minutes on a shared 4 GiB Docker VM, and CI already runs it for every change that is not docs-only. So the touched-line gate and ratchet raises read the CI report of the exact head instead of a local full run (#1297). In `.github/workflows/ci.yml`, the ten `coverage-shard` jobs and the `coverage-threshold` job check out the exact head (on a pull request, the pull request head, not `refs/pull/N/merge`). Each shard uploads its blob report as the artifact `coverage-shard-<head SHA>-<k>`, kept for one day. `coverage-threshold` fails unless every shard succeeded, merges the ten reports, records `git rev-parse HEAD` in `coverage/measured-commit.txt`, and uploads it with `coverage/coverage-final.json`, `coverage/clover.xml` and `coverage/coverage-summary.json` as the artifact `coverage-<head SHA>`. Only a successful merge, threshold check and touched-line gate with a matching commit, a summary with positive line totals and a Clover report containing file records can publish this 14-day artifact.
 
 If the job fails, look for `diagnostics-coverage-<head SHA>-<attempt>` (kept for seven days). Its `coverage-failure.txt` lists the requested commit, plan and shard results, and a link to that attempt’s logs. It does not claim the commit was measured. A failed rerun does not replace a previous report.
 
-A rerun of `coverage-threshold` can replace the report for the same head while all nine shard artifacts are available. If a shard failed, use **Re-run failed jobs** while the already successful shards still have their artifacts. GitHub also reruns the dependent merge job. If a required shard artifact expired, use **Re-run all jobs** on the original CI run. This regenerates all eight shard artifacts and the merged report for the original head SHA. GitHub permits a rerun only in the 30 days after the original run. After that, push a new head to get a report.
+A rerun of `coverage-threshold` can replace the report for the same head while all ten shard artifacts are available. If a shard failed, use **Re-run failed jobs** while the already successful shards still have their artifacts. GitHub also reruns the dependent merge job. If a required shard artifact expired, use **Re-run all jobs** on the original CI run. This regenerates all eight shard artifacts and the merged report for the original head SHA. GitHub permits a rerun only in the 30 days after the original run. After that, push a new head to get a report.
 
 ### Touched-line gate
 

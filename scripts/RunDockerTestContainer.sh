@@ -205,7 +205,7 @@ install_dependencies() {
   docker exec -i "$target" sh -euf -s <<'EOF_DEPS'
     npm --prefix test/fixtures/v20-reader ci --ignore-scripts --no-audit --no-fund &
     reader=$!
-    npm ci
+    npm ci --prefer-offline --no-audit --no-fund
     wait "$reader"
     rm -rf /app/scripts /app/patches /app/package.json /app/package-lock.json
     rm -f /app/test/fixtures/v20-reader/package.json /app/test/fixtures/v20-reader/package-lock.json
@@ -252,16 +252,18 @@ EOF
 }
 
 # Installs and builds in the volume that becomes /app of the test container. This needs only
-# Node.js, so it does not wait for the image with the system tools.
+# Node.js, so it does not wait for the image with the system tools. The volume is in memory,
+# because Docker unpacks that image to the disk at the same time. It is empty again when no
+# container holds it, so this container stays until the test container has started.
 prepare_tree() {
   local cache=()
   # setup-node restored the npm download cache of the hosted runner. It holds published packages only.
   if [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted && -d "$HOME/.npm" ]]; then cache=(--volume "$HOME/.npm:/root/.npm"); fi
+  docker volume create --driver local --opt type=tmpfs --opt device=tmpfs --opt "o=size=$TREE_VOLUME_SIZE" "$project-app" >/dev/null
   docker run --detach --init --name "$preparation" --volume "$project-app:/app" ${cache[@]+"${cache[@]}"} --workdir /app \
     --env GIT_STUNTS_DOCKER=1 --env PUPPETEER_SKIP_DOWNLOAD=true node:22-slim sleep infinity >/dev/null
   install_dependencies "$preparation"
   build_source "$preparation"
-  docker rm --force "$preparation" >/dev/null
 }
 
 ensure_deps_image() {
@@ -305,6 +307,7 @@ if [[ "${GIT_WARP_DOCKER_GHA_CACHE:-0}" == 1 ]]; then
   # builds beside the image build, and Docker packs none of the result into image layers.
   mounts=()
   orchestration_started=1
+  readonly TREE_VOLUME_SIZE=4g
   if [[ "${GIT_WARP_DOCKER_SINGLE_RUN:-0}" == 1 ]]; then
     compose+=(--file "$ROOT/docker/docker-compose.system-stage.yml")
     mounts=(--volume "$project-app:/app")
@@ -317,6 +320,7 @@ if [[ "${GIT_WARP_DOCKER_GHA_CACHE:-0}" == 1 ]]; then
   created=1
   if [[ -n "$preparation_pid" ]]; then
     wait "$preparation_pid"
+    docker rm --force "$preparation" >/dev/null
     commit_source
   fi
 else

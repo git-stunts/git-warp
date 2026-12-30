@@ -88,14 +88,14 @@ describe('Docker test image layer cache', () => {
     // The tree is ready, and its build has passed, before the test container commits and tests it.
     expect(runner).toContain('\n    prepare_tree &\n    preparation_pid=$!\n');
     expect(runner).toContain('\n  install_dependencies "$preparation"\n  build_source "$preparation"\n');
-    expect(runner).toContain('\n    wait "$preparation_pid"\n    commit_source\n');
+    expect(runner).toContain('\n    wait "$preparation_pid"\n    docker rm --force "$preparation" >/dev/null\n    commit_source\n');
     expect(override).toMatch(/\n {6}target: system\n/u);
     expect(dockerfile).toContain('\nFROM node:22-slim AS system\n');
     expect(dockerfile).toContain('\nFROM system AS deps\n');
     // Both routes install the same dependencies before the source arrives.
     for (const command of ['npm ci', 'npm --prefix test/fixtures/v20-reader ci --ignore-scripts --no-audit --no-fund']) {
       expect(dockerfile).toContain(`\nRUN ${command}\n`);
-      expect(runner).toMatch(new RegExp(`\\n {4}${command}(?: &)?\\n`, 'u'));
+      expect(runner).toMatch(new RegExp(`\\n {4}${command}(?: --prefer-offline --no-audit --no-fund| &)?\\n`, 'u'));
     }
   });
 
