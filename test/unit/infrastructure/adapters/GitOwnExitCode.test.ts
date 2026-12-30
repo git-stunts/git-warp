@@ -93,4 +93,8 @@ describe('attachOwnExitCodes (#1041)', () => {
 
     expect(await plumbing.executeWithStatus?.({ args: ['open'] })).toMatchObject({ status: 0 });
   });
+
+  it('adds no executeWithStatus to plumbing that has none (#1650)', () => {
+    expect(attachOwnExitCodes(plumbingWith(stream())).executeWithStatus).toBeUndefined();
+  });
 });
