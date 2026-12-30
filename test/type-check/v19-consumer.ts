@@ -4,11 +4,14 @@ import {
   GitStorage,
   Optic,
   RetainedWriteReceipt,
+  RetentionStoreOpenError,
   Runtime,
   Warp,
   WarpAccessDenied,
   WarpAccessPort,
   WarpAddress,
+  WriteHistoryCorruptError,
+  WriteHistoryUnavailableError,
   type ContentMetadataInput,
   type StagedContent,
   type EntityAdmission,
@@ -50,6 +53,24 @@ if (write instanceof RetainedWriteReceipt) {
   void subject;
   void write.coordinate.toString();
 }
+/** What a caller does with a rejected `execute()`, told apart by class from the package root alone (#1111). */
+function onRejection(rejection: Error): 'never-retry' | 'correct-first' | 'may-retry' | 'report' {
+  if (rejection instanceof WriteHistoryCorruptError) {
+    const corruption: Error = rejection.cause;
+    void corruption;
+    return 'never-retry';
+  }
+  if (rejection instanceof RetentionStoreOpenError) {
+    const failure: Error | undefined = rejection.cause;
+    void failure;
+    return rejection.refusal === 'policy-mismatch' ? 'correct-first' : 'may-retry';
+  }
+  return rejection instanceof WriteHistoryUnavailableError ? 'may-retry' : 'report';
+}
+const handled: WriteReceipt | 'never-retry' | 'correct-first' | 'may-retry' | 'report' = await warp.as('agent-1').execute(intent).catch(onRejection);
+void handled;
+// @ts-expect-error The attempt journal's error is internal: an unavailable journal gives an unpublished receipt.
+type InternalJournalError = import('../../index.ts').WriteAttemptJournalUnavailableError;
 declare const entityAdmission: EntityAdmission;
 
 const options: RuntimeOpenOptions = { at: '.', writer: 'agent-1' };

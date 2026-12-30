@@ -38,11 +38,23 @@ export interface CollectableStream extends AsyncIterable<Uint8Array> {
   readonly finished?: Promise<{ readonly code?: number | null; readonly stderr?: string }>;
 }
 
+/** What plumbing reads from the retry policy of a call. Its `CommandRetryPolicy` has this shape. */
+export interface GitCommandRetryPolicy {
+  /** How many times plumbing may start the command. */
+  readonly maxAttempts: number;
+  /** The budget of all attempts together, in milliseconds. */
+  readonly totalTimeout: number;
+  /** The wait before the next attempt, in milliseconds. Plumbing calls it only when an attempt remains. */
+  getDelay(_attempt: number): number;
+}
+
 /** Options accepted by Git plumbing command execution. */
 export interface GitPlumbingExecuteOptions {
   readonly args: string[];
   readonly input?: string | Buffer;
   readonly env?: Readonly<Record<string, string>>;
+  /** Without it, plumbing makes up to three attempts in 30 seconds. */
+  readonly retryPolicy?: GitCommandRetryPolicy;
 }
 
 /** Options accepted by Git plumbing streaming command execution. */

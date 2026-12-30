@@ -1,4 +1,5 @@
 import type CryptoPort from '../../../ports/CryptoPort.ts';
+import type LoggerPort from '../../../ports/LoggerPort.ts';
 import { coneObstructionFailure } from '../../api/ConeObstructionFailure.ts';
 import {
   isCanonicalIntentDescriptor,
@@ -20,8 +21,10 @@ import { invalidObservationMetadata, operationalWriteFailure } from '../../api/W
 import ConeStoreUnavailableError from '../../errors/ConeStoreUnavailableError.ts';
 import WarpError from '../../errors/WarpError.ts';
 import WriteHistoryCorruptError from '../../errors/WriteHistoryCorruptError.ts';
+import WriteHistoryUnavailableError from '../../errors/WriteHistoryUnavailableError.ts';
 import { canonicalStringify } from '../../utils/canonicalStringify.ts';
 import { textEncode } from '../../utils/bytes.ts';
+import nullLogger from '../../utils/nullLogger.ts';
 import { readPatchBuilderCausalBasis } from '../admission/PatchBuilderCausalBasis.ts';
 import type ConeBasis from '../cone/ConeBasis.ts';
 import type ConeLaneBasis from '../cone/ConeLaneBasis.ts';
@@ -70,6 +73,8 @@ export default class ConeWriteLowering {
   readonly #content: ContentStagingAuthority;
   readonly #crypto: CryptoPort;
   readonly #writers: WriterFrontierLimit;
+  readonly #transientHostFailure: (error: Error) => boolean;
+  readonly #logger: LoggerPort;
   readonly #knowledge = new ConeWriteKnowledge();
 
   constructor(fields: {
@@ -79,6 +84,9 @@ export default class ConeWriteLowering {
     readonly content: ContentStagingAuthority;
     readonly crypto: CryptoPort;
     readonly writers: WriterFrontierLimit;
+    /** Whether a patch-feed or runtime-host failure is one a retry can clear (#1111). */
+    readonly transientHostFailure: (error: Error) => boolean;
+    readonly logger?: LoggerPort;
   }) {
     this.#graph = fields.graph;
     this.#cone = fields.cone;
@@ -86,6 +94,8 @@ export default class ConeWriteLowering {
     this.#content = fields.content;
     this.#crypto = fields.crypto;
     this.#writers = fields.writers;
+    this.#transientHostFailure = fields.transientHostFailure;
+    this.#logger = fields.logger ?? nullLogger;
     Object.freeze(this);
   }
 
@@ -111,7 +121,7 @@ export default class ConeWriteLowering {
 
   /**
    * Nothing has been reserved, so an unavailable store here leaves a write known not to
-   * have published (#1079). Any other failure, a defect or corruption, rejects.
+   * have published (#1079). Any other failure rejects, as `#rejection` names it.
    */
   async #opened(writer: string): Promise<OpenedWrite | UnpublishedWriteReceipt> {
     try {
@@ -120,10 +130,28 @@ export default class ConeWriteLowering {
       return premise instanceof ConeObstruction ? this.#unpublished(writer, coneObstructionFailure(premise)) : this.#admitted(writer, { builder, premise });
     } catch (error) {
       if (error instanceof ConeStoreUnavailableError) {
-        return new UnpublishedWriteReceipt({ graph: this.#graph, writer, cause: BASIS_UNAVAILABLE });
+        return this.#storeUnavailable(writer, BASIS_UNAVAILABLE, error);
       }
-      throw error;
+      throw error instanceof Error ? this.#rejection('open its basis', error) : error;
     }
+  }
+
+  /**
+   * Names what a patch-feed or runtime-host failure rejects with (#1111). One that a retry can
+   * clear is `WriteHistoryUnavailableError`; corrupt patch history is `WriteHistoryCorruptError`.
+   * Every other failure stays as it is.
+   */
+  #rejection(operation: string, error: Error): Error {
+    if (this.#transientHostFailure(error)) {
+      return new WriteHistoryUnavailableError(operation, error);
+    }
+    return error instanceof WarpError && invalidObservationMetadata(error) ? new WriteHistoryCorruptError(error) : error;
+  }
+
+  /** The receipt names only the cause, so the logger hears the store failure behind it (#1107). */
+  #storeUnavailable(writer: string, cause: string, error: ConeStoreUnavailableError): UnpublishedWriteReceipt {
+    this.#logger.warn('A write did not publish: the cone record store was unavailable', { graph: this.#graph, writer, cause, code: error.code, error: String(error) });
+    return new UnpublishedWriteReceipt({ graph: this.#graph, writer, cause });
   }
 
   /** A writer new to a frontier at or past the limit is refused before anything is reserved (#1075). */
@@ -176,8 +204,9 @@ export default class ConeWriteLowering {
   /**
    * Reads the premise records from the store (#1079). Nothing is reserved yet, so an
    * unavailable store leaves a write known not to have published. An expected write
-   * refusal keeps its own cause. A defect, a broken invariant or corruption rejects:
-   * corrupt patch history becomes `WriteHistoryCorruptError`, not a missing-basis refusal.
+   * refusal keeps its own cause. Any other failure rejects, as `#rejection` names it: corrupt
+   * patch history is `WriteHistoryCorruptError`, not a missing-basis refusal. `#loweringFailure`
+   * throws a named rejection, because neither class is an expected refusal.
    */
   async #premiseRead(run: {
     readonly writer: string;
@@ -191,25 +220,14 @@ export default class ConeWriteLowering {
       return null;
     } catch (error) {
       if (error instanceof ConeStoreUnavailableError) {
-        return new UnpublishedWriteReceipt({ graph: this.#graph, writer: run.writer, cause: PREMISE_UNAVAILABLE });
+        return this.#storeUnavailable(run.writer, PREMISE_UNAVAILABLE, error);
       }
-      if (!(error instanceof WarpError)) {
-        throw error;
+      const rejection = error instanceof Error ? this.#rejection('read its premise', error) : error;
+      if (rejection instanceof WarpError) {
+        return this.#loweringFailure(run.writer, rejection);
       }
-      return this.#premiseRefusal(run.writer, error);
+      throw rejection;
     }
-  }
-
-  /** An expected write refusal keeps its own cause; corrupt history and anything else reject. */
-  #premiseRefusal(writer: string, error: WarpError): UnpublishedWriteReceipt {
-    if (invalidObservationMetadata(error)) {
-      throw new WriteHistoryCorruptError(error);
-    }
-    const refused = this.#operational(writer, error);
-    if (refused === null) {
-      throw error;
-    }
-    return refused;
   }
 
   async #bindings(fields: {

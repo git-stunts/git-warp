@@ -141,7 +141,10 @@ function groups(changes: readonly ConeSelectionBlockChange[]): DirectoryGroup[] 
 /**
  * The entry a change updates. A chunk without an entry may only gain its
  * first block; an entry that marks a block whose record is absent has lost
- * that record.
+ * that record. Without an entry and without a block record, a first write
+ * and a store that lost both look the same here, so the indexer refuses the
+ * lost case that it can prove, a replaced representative, before the change
+ * reaches the directory (#1317).
  */
 function requireConsistent(listed: SelectionDirectoryEntry | null, change: ConeSelectionBlockChange): SelectionDirectoryEntry {
   const { chunk, block } = change.empty;

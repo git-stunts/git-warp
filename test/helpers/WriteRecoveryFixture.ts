@@ -6,6 +6,7 @@ import GitWriteAttemptJournalAdapter from '../../src/infrastructure/adapters/Git
 import ObservationCustodyCborCodec from '../../src/infrastructure/adapters/ObservationCustodyCborCodec.ts';
 import { DEFAULT_COMMIT_MESSAGE_CODEC } from '../../src/infrastructure/adapters/TrailerCommitMessageCodecAdapter.ts';
 import codec from '../../src/infrastructure/codecs/CborCodec.ts';
+import type LoggerPort from '../../src/ports/LoggerPort.ts';
 import InMemoryGraphAdapter from './InMemoryGraphAdapter.ts';
 
 /** Real write recovery services over an owned in-memory journal and the supplied custody service. */
@@ -18,10 +19,11 @@ export default class WriteRecoveryFixture {
   readonly settlement: ConeWriteSettlement;
   readonly recovery: ConeWriteRecovery;
 
-  constructor(custody: ObservationCustodyService) {
+  constructor(custody: ObservationCustodyService, logger?: LoggerPort) {
     this.settlement = new ConeWriteSettlement({ graph: 'g', custody, journal: this.journal });
     this.recovery = new ConeWriteRecovery({
       graph: 'g', custody, journal: this.journal, probe: this.probe, settlement: this.settlement, clock: () => 1,
+      ...(logger === undefined ? {} : { logger }),
     });
   }
 }
