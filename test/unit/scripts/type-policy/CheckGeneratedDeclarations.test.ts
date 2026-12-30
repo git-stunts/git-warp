@@ -61,4 +61,16 @@ describe('CheckGeneratedDeclarations', () => {
     expect(run.err).toEqual([`generated declarations: ${directory} holds no declaration file; build the package first`]);
     expect(process.exitCode).toBe(1);
   });
+
+  it('reads the build output when it gets no argument', async () => {
+    const listFiles = vi.fn((_directory: string, _suffix: string): string[] => []);
+    vi.doMock('../../../../scripts/package-payload/PackedArtifactFiles.ts', () => ({ listFiles }));
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    process.argv = [process.execPath, 'CheckGeneratedDeclarations.ts'];
+
+    await import('../../../../scripts/type-policy/CheckGeneratedDeclarations.ts');
+
+    expect(listFiles).toHaveBeenCalledExactlyOnceWith('dist', '.d.ts');
+    vi.doUnmock('../../../../scripts/package-payload/PackedArtifactFiles.ts');
+  });
 });
