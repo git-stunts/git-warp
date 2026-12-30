@@ -10,7 +10,7 @@
 import { decodeEdgeKey } from './KeyCodec.ts';
 import { drawEntropy } from '../utils/EntropyDraw.ts';
 import type WarpState from './state/WarpState.ts';
-import type { LogicalIndex } from './index/logicalIndexHelpers.ts';
+import type { EdgeLookupDirection, LogicalIndex } from './index/logicalIndexHelpers.ts';
 import type RandomPort from '../../ports/RandomPort.ts';
 
 // ── Public types ──────────────────────────────────────────────────────────────
@@ -143,7 +143,7 @@ function canonicalizeNeighborSignatures(edges: AdjacencyEntry[]): string[] {
  */
 function compareNodeDirection(params: {
   nodeId: string;
-  direction: string;
+  direction: EdgeLookupDirection;
   logicalIndex: LogicalIndex;
   truthMap: AdjacencyMap;
 }): VerifyError | null {
@@ -168,12 +168,14 @@ interface VerifyCtx {
   acc: { passed: number; errors: VerifyError[] };
 }
 
+const VERIFIED_DIRECTIONS: readonly EdgeLookupDirection[] = Object.freeze(['out', 'in']);
+
 function verifyOneNode(nodeId: string, logicalIndex: LogicalIndex, ctx: VerifyCtx): void {
   if (!logicalIndex.isAlive(nodeId)) {
     ctx.acc.errors.push({ nodeId, direction: 'alive', expected: ['true'], actual: ['false'] });
     return;
   }
-  for (const direction of ['out', 'in']) {
+  for (const direction of VERIFIED_DIRECTIONS) {
     const truthMap = direction === 'out' ? ctx.truth.outgoing : ctx.truth.incoming;
     const err = compareNodeDirection({ nodeId, direction, logicalIndex, truthMap });
     if (err) {

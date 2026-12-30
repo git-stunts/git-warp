@@ -9,9 +9,13 @@
 
 import computeShardKey from '../../utils/shardKey.ts';
 import type { RoaringBitmapSubset } from '../../utils/roaring.ts';
-import type { NeighborEdge } from '../../../ports/NeighborProviderPort.ts';
+import IndexError from '../../errors/IndexError.ts';
+import type { Direction, NeighborEdge } from '../../../ports/NeighborProviderPort.ts';
 
 // ── Public types ─────────────────────────────────────────────────────────────
+
+/** The directions that one logical index edge lookup supports; `both` is the caller's union of two lookups. */
+export type EdgeLookupDirection = Exclude<Direction, 'both'>;
 
 /**
  * Runtime interface for a fully-hydrated logical bitmap index.
@@ -24,7 +28,11 @@ export interface LogicalIndex {
   getNodeId(globalId: number): string | undefined;
   getLabelRegistry(): Map<string, number>;
   isAlive(nodeId: string): boolean;
-  getEdges(nodeId: string, direction: string, filterLabelIds?: number[]): NeighborEdge[];
+  /**
+   * Returns the edges of one node in one direction. Any other direction is
+   * refused with `E_INDEX_INVALID_DIRECTION`, whether or not the node exists.
+   */
+  getEdges(nodeId: string, direction: EdgeLookupDirection, filterLabelIds?: number[]): NeighborEdge[];
 }
 
 /**
@@ -152,18 +160,32 @@ function selectEdgeStores(
   };
 }
 
+/** Returns the edge store prefix of a lookup direction, or refuses an unsupported one. */
+function edgeStoreDirection(direction: string): 'fwd' | 'rev' {
+  if (direction === 'out') {
+    return 'fwd';
+  }
+  if (direction === 'in') {
+    return 'rev';
+  }
+  throw new IndexError(`Unsupported logical index edge direction: ${String(direction)}`, {
+    code: IndexError.E_INDEX_INVALID_DIRECTION,
+    context: { direction: String(direction) },
+  });
+}
+
 /**
  * Resolves edges for a specific node and direction from index maps.
  */
 export function resolveEdgesForNode(
   maps: IndexMaps,
-  query: { nodeId: string; direction: 'in' | 'out'; filterLabelIds?: number[] },
+  query: { nodeId: string; direction: EdgeLookupDirection; filterLabelIds?: number[] },
 ): NeighborEdge[] {
+  const dir = edgeStoreDirection(query.direction);
   const gid = maps.n2g.get(query.nodeId);
   if (gid === undefined) {
     return [];
   }
-  const dir = query.direction === 'out' ? 'fwd' : 'rev';
   const { store, byOwner } = selectEdgeStores(maps, dir);
   if (query.filterLabelIds === undefined || query.filterLabelIds === null) {
     return resolveAllLabels(byOwner, { gid, i2l: maps.i2l, g2n: maps.g2n });
@@ -197,11 +219,10 @@ export function buildLogicalIndex(maps: IndexMaps): LogicalIndex {
     getNodeId: (globalId) => g2n.get(globalId),
     getLabelRegistry: () => lr,
     isAlive: (nodeId) => checkAlive(n2g, alive, nodeId),
-    getEdges(nodeId: string, direction: string, filterLabelIds?: number[]): NeighborEdge[] {
-      const dir = direction as 'in' | 'out';
+    getEdges(nodeId: string, direction: EdgeLookupDirection, filterLabelIds?: number[]): NeighborEdge[] {
       return resolveEdgesForNode(
         maps,
-        { nodeId, direction: dir, ...(filterLabelIds ? { filterLabelIds } : {}) },
+        { nodeId, direction, ...(filterLabelIds ? { filterLabelIds } : {}) },
       );
     },
   };
