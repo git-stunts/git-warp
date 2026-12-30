@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { assert, describe, expect, it } from 'vitest';
 
 import TrustError from '../../../../src/domain/errors/TrustError.ts';
 import { TrustRecord } from '../../../../src/domain/trust/TrustRecord.ts';
@@ -18,12 +18,14 @@ function refusalByRoundTrip(text: string): string | null {
   return raw.length === 64 ? null : `Ed25519 signature must be 64 bytes, got ${raw.length}`;
 }
 
+/** The message with which the rule refuses the text, or null. An error of another class or code fails here. */
 function refusal(text: string): string | null {
   try {
     requireEd25519SignatureText(text);
     return null;
   } catch (error) {
-    if (!(error instanceof TrustError) || error.code !== TrustError.E_TRUST_INVALID_SIGNATURE) { throw error; }
+    assert.instanceOf(error, TrustError);
+    assert.strictEqual(error.code, TrustError.E_TRUST_INVALID_SIGNATURE);
     return error.message;
   }
 }
@@ -53,14 +55,10 @@ function recordSigned(sig: string): TrustRecord {
 
 describe('requireEd25519SignatureText', () => {
   it('accepts and refuses the same texts, with the same reason, as a base64 round trip', () => {
-    let compared = 0;
-    const differences: string[] = [];
-    for (const text of texts()) {
-      compared += 1;
-      if (refusal(text) !== refusalByRoundTrip(text)) { differences.push(text); }
-    }
-    expect(differences).toEqual([]);
-    expect(compared).toBeGreaterThan(25_000);
+    const compared = [...texts()];
+
+    expect(compared.filter((text) => refusal(text) !== refusalByRoundTrip(text))).toEqual([]);
+    expect(compared.length).toBeGreaterThan(25_000);
   });
 
   it.each([
