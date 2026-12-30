@@ -53,6 +53,8 @@ Composing `Warp` from the package root brought the cone engine and observation c
 
 The Optic read slice (#1052) measured 1,278 entries, 732,095 compressed bytes and 3,335,352 unpacked bytes, over two ceilings. The ceilings are local regression alarms chosen by this repository, not npm or JSR limits, and file count has little effect on install cost. [#1193](https://github.com/git-stunts/git-warp/issues/1193) raised them to 1,000,000 compressed bytes, 4,500,000 unpacked bytes and 1,750 entries so normal feature growth stops failing the gate. They still catch an accidental bulk inclusion, such as tests, fixtures or withheld documentation, which would add hundreds of files or megabytes. [#1194](https://github.com/git-stunts/git-warp/issues/1194) tracks optional size reduction.
 
+By December 2026 the artifact measured 978,290 compressed bytes, 4,390,951 unpacked bytes and 1,722 entries. The build now also drops the declarations that no public type reaches and the doc blocks that no editor shows, and it indents JavaScript by one space for each level ([#1194](https://github.com/git-stunts/git-warp/issues/1194)). The same source then measured 934,863 compressed bytes, 3,884,397 unpacked bytes and 1,694 entries, under unchanged ceilings.
+
 The current ceilings are 1,000,000 compressed bytes, 4,500,000 unpacked bytes and 1,750 entries.
 
 ## Allowlist
@@ -91,7 +93,7 @@ The retained packaged documents (`README.md`, `docs/migrations/v19/README.md`, `
 
 The boundary has four independent witnesses:
 
-1. `tsconfig.publish.json` compiles supported package entrypoints and their transitive implementation. The publish build then prunes declarations outside the five public type roots using `PrunePrivateDeclarations.ts` (which refuses a closure with compiler errors; it skips only TypeScript's own `lib*.d.ts` library files), then prunes unreachable emitted JavaScript using `@vercel/nft` through `PrunePrivateJavaScript.ts`. The packed inventory test rejects declarations outside that closure. `tsconfig.maintainer.json` extends that build graph for performance and operator programs without publishing them.
+1. `tsconfig.publish.json` compiles supported package entrypoints and their transitive implementation. The publish build then prunes declarations outside the five public type roots using `PrunePrivateDeclarations.ts` (which refuses a closure with compiler errors; it skips only TypeScript's own `lib*.d.ts` library files), then prunes unreachable emitted JavaScript using `@vercel/nft` through `PrunePrivateJavaScript.ts`. `PruneUnreachableDeclarations.ts` runs the declaration prune, and `CompactIndentation.ts` runs last. The packed inventory test rejects declarations outside that closure. `tsconfig.maintainer.json` extends that build graph for performance and operator programs without publishing them.
 2. `package.json#files` names the only source and build path classes npm may consider.
 3. The package-payload gate inventories both `npm pack --dry-run --json` and the tarball produced for the external smoke. It rejects every unrecognized path and enforces reviewed ceilings for compressed bytes, unpacked bytes, and entry count in both modes.
 4. The packed-artifact smoke installs that policy-conforming tarball into a clean external consumer outside the checkout and exercises every supported export, package metadata, CLI executable, migration executable, and private-subpath firewall. It type-checks all five public type surfaces against the installed declarations with `skipLibCheck: false`, resolves every relative import in the shipped JavaScript inside the artifact, installs the post-merge hook from the shipped template, runs the migration commands' discovery against a disposable repository, and checks that shipped documents link package-relative only to shipped files.
@@ -100,9 +102,17 @@ npm 10 may prefix `--json` output with `prepare` output even when the nested pac
 
 The allowlist and ceilings are release law. A legitimate new public entrypoint, runtime asset, migration, or documentation path must update this contract and its executable policy in the same reviewed change. Raising a ceiling requires an artifact inventory and rationale; it is not a routine version-bump edit.
 
+## Reachable declarations
+
+The closure of the declaration files holds many declarations that no consumer can use. `PruneUnreachableDeclarations.ts` starts at each exported name of the five public entrypoints and follows each name in the text of a reached declaration. In the private files it removes each statement and each imported or re-exported name that it did not reach. It also removes doc blocks that no editor shows: a block on an import or a re-export, and a file header that another doc block follows. The text of a reached declaration does not change, and the five entrypoint files do not change. The compiler then checks the closure again with `skipLibCheck: false`; an error fails the build. A star export, a namespace import, or an import type in this closure refuses the prune, because the walk does not follow them.
+
+## Indentation of the shipped JavaScript
+
+The compiler indents by four spaces and has no option for another width. `CompactIndentation.ts` writes one space for each level. Each line keeps its number, its names and its tokens, so a stack trace names the same file, line and function; only the column is smaller. A line that starts inside a template literal or a string keeps all of its bytes. This is not a minifier: no name changes and no line joins another line.
+
 ## Runtime file tracing
 
-The publish build retains `tsc` output byte-for-byte and uses `@vercel/nft` only to select whole JavaScript files under `dist/`. Runtime roots come from manifest export `import`/`default` conditions and published executables. The `bin/git-warp` launcher maps explicitly to `dist/bin/git-warp.js`; its checkout TypeScript fallback is not a published runtime. The supported legacy upgrade command is an additional explicit root. Unrecognized export shapes or launcher paths fail validation rather than silently disappearing from the root set.
+Apart from the indentation, the publish build retains the `tsc` output of each JavaScript file. It uses `@vercel/nft` only to select whole JavaScript files under `dist/`. Runtime roots come from manifest export `import`/`default` conditions and published executables. The `bin/git-warp` launcher maps explicitly to `dist/bin/git-warp.js`; its checkout TypeScript fallback is not a published runtime. The supported legacy upgrade command is an additional explicit root. Unrecognized export shapes or launcher paths fail validation rather than silently disappearing from the root set.
 
 The installed `npm run upgrade -- ...` command runs the compiled migration directly. It does not build or change the installed package. To invoke it from another directory, use `npm --prefix <installed-package> run upgrade -- ...` and pass `--repo <repository>` explicitly. In a source checkout, run `npm run build` before `npm run upgrade`. Build needs the checkout's source, compiler configuration, and development dependencies; these are not part of the installed runtime. The packed smoke runs the npm command for help and dry-run, and verifies that the installed file bytes and repository refs stay unchanged.
 
