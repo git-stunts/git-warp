@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { intent } from '../../../advanced.ts';
+import ConeLaneBasis from '../../../src/domain/services/cone/ConeLaneBasis.ts';
 import GitPackDirectory, { PACK_COUNT_THRESHOLD } from '../../../src/infrastructure/adapters/GitPackDirectory.ts';
 import GitGeometricRepackAdapter from '../../../src/infrastructure/adapters/GitGeometricRepackAdapter.ts';
 import CapturingLogger from '../../helpers/CapturingLogger.ts';
@@ -38,6 +39,17 @@ describe('Pack maintenance of a composed Warp (#1041)', () => {
     expect(logger.warnings).toEqual([['Pack maintenance started no repack: the packs could not be counted', {
       code: 'E_PACK_PREFLIGHT_FAILED', reason: 'count failed',
     }]]);
+  });
+
+  it('notes a granted write that rejects, whose content can have left packs', async () => {
+    const afterSave = vi.spyOn(GitGeometricRepackAdapter.prototype, 'afterSave');
+    const defect = new TypeError('a defect');
+    vi.spyOn(ConeLaneBasis.prototype, 'writePremise').mockRejectedValueOnce(defect);
+    const warp = await fixture.open(await fixture.repository());
+
+    await expect(warp.as('alice').execute(intent.node.add({ subject: 'n' }))).rejects.toBe(defect);
+
+    expect(afterSave).toHaveBeenCalledTimes(1);
   });
 
   it('notes no save for a denied writer', async () => {
