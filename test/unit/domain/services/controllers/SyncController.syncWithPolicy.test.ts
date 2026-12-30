@@ -279,23 +279,39 @@ class DeferredPeer {
   }
 }
 
-/** Starts a second attempt, lets the first one fail late, then reports that the second ran out of time. */
+/** Starts a second attempt, lets the first one fail late, then ends the second at its time limit. */
 class OverlappingAttemptsPolicy extends ImmediateRetryPolicy {
   constructor(private readonly peer: DeferredPeer) {
     super();
   }
 
-  override async execute<T>(operation: () => Promise<T>): Promise<T> {
-    const first = operation();
+  override async execute<T>(operation: (signal?: AbortSignal) => Promise<T>): Promise<T> {
+    const limit = new AbortController();
+    const first = operation(new AbortController().signal);
     const failFirst = this.peer.fail;
-    void operation();
+    void operation(limit.signal);
     failFirst(new Error('late failure of the first attempt'));
     await first.catch(() => undefined);
+    limit.abort();
     throw new OperationPolicyTimeoutError(50, 50);
   }
 }
 
-/** One direct sync with every event it reports, over the production operation policy. */
+/** Limits each attempt but gives it no signal, which OperationPolicyPort allows. */
+class SignallessTimeoutPolicy extends AlfredOperationPolicyAdapter {
+  override async execute<T>(
+    operation: (signal?: AbortSignal) => Promise<T>,
+    options?: OperationPolicyExecuteOptions,
+  ): Promise<T> {
+    return await super.execute(async () => await operation(), options);
+  }
+}
+
+/** The production policy, as an application injects it to retry: three attempts, 10 ms apart. */
+const retryingPolicy = (): AlfredOperationPolicyAdapter =>
+  new AlfredOperationPolicyAdapter({ retryOptions: { retries: 2, delay: 10, backoff: 'constant' } });
+
+/** One direct sync with every event it reports, over the production operation policy unless the test gives one. */
 class DirectSync {
   readonly host = new AdmissionCountingHost();
   readonly peer = new DeferredPeer();
@@ -303,8 +319,11 @@ class DirectSync {
   readonly events: string[] = [];
   readonly settled: Promise<object>;
 
-  constructor(options: { readonly timeoutMs?: number } = {}) {
-    const controller = new SyncController(this.host, { operationPolicy: new AlfredOperationPolicyAdapter() });
+  constructor(
+    options: { readonly timeoutMs?: number } = {},
+    operationPolicy: OperationPolicyPort = new AlfredOperationPolicyAdapter(),
+  ) {
+    const controller = new SyncController(this.host, { operationPolicy });
     this.settled = controller.syncWith(this.peer, {
       ...options, signal: this.caller.signal, onStatus: ({ type }) => { this.events.push(type); },
     }).catch((error: Error) => error);
@@ -462,5 +481,106 @@ describe('SyncController.syncWith bounds the wait for a direct peer (#1429)', ()
     await expect(client.exchange({ type: 'sync-request', frontier: {} }, { timeoutMs: 50, signal: undefined }))
       .rejects.toMatchObject({ code: 'E_SYNC_TIMEOUT', context: { timeoutMs: 50 } });
     expect(peer.requests).toBe(2);
+  });
+
+  it('keeps the timeout of the policy as the cause of its own deadline', async () => {
+    const sync = new DirectSync({ timeoutMs: 50 });
+
+    await vi.advanceTimersByTimeAsync(50);
+
+    await expect(sync.settled).resolves.toMatchObject({
+      code: 'E_SYNC_TIMEOUT', context: { timeoutMs: 50 }, cause: { name: OperationPolicyTimeoutError.name, timeoutMs: 50 },
+    });
+  });
+
+  it('reports the limit of one attempt when every attempt of a retrying policy times out', async () => {
+    const sync = new DirectSync({ timeoutMs: 50 }, retryingPolicy());
+
+    await vi.advanceTimersByTimeAsync(169);
+    expect(sync.events).toEqual(REQUEST_EVENTS);
+    await vi.advanceTimersByTimeAsync(1);
+
+    await expect(sync.settled).resolves.toMatchObject({
+      name: SyncError.name,
+      code: 'E_SYNC_TIMEOUT',
+      context: { timeoutMs: 50 },
+      cause: { name: OperationPolicyExhaustedError.name, attempts: 3 },
+    });
+    expect(sync.peer.requests).toBe(3);
+    // The inner policy's retries are not reported: a known limit.
+    expect(sync.events).toEqual([...REQUEST_EVENTS, 'failed']);
+  });
+
+  it('reports a timeout inside the peer as the failure of the peer when a policy retries it', async () => {
+    const sync = new DirectSync({ timeoutMs: 50 }, retryingPolicy());
+    await sync.flush();
+    const failure = new OperationPolicyTimeoutError(5, 6);
+
+    sync.peer.fail(new Error('first failure'));
+    await vi.advanceTimersByTimeAsync(10);
+    sync.peer.fail(new Error('second failure'));
+    await vi.advanceTimersByTimeAsync(10);
+    sync.peer.fail(failure);
+
+    await expect(sync.settled).resolves.toBe(failure);
+    expect(sync.peer.requests).toBe(3);
+  });
+
+  it('reports the failure of the peer in the last attempt after two attempts that timed out', async () => {
+    const sync = new DirectSync({ timeoutMs: 50 }, retryingPolicy());
+    await vi.advanceTimersByTimeAsync(120);
+    const failure = new Error('peer refused the third request');
+
+    sync.peer.fail(failure);
+
+    await expect(sync.settled).resolves.toBe(failure);
+    expect(sync.peer.requests).toBe(3);
+  });
+
+  it.each([
+    { name: 'during the first attempt', abortAt: 20, requests: 1 },
+    { name: 'between two attempts, after a timeout', abortAt: 55, requests: 1 },
+    { name: 'during the second attempt', abortAt: 80, requests: 2 },
+  ])('ends as an abort when the caller cancels a retrying policy ', async ({ abortAt, requests }) => {
+    const sync = new DirectSync({ timeoutMs: 50 }, retryingPolicy());
+    const byDefault = new DirectSync({ timeoutMs: 50 });
+    await byDefault.flush();
+    byDefault.caller.abort();
+    await vi.advanceTimersByTimeAsync(abortAt);
+
+    sync.caller.abort();
+    await sync.flush();
+    expect(sync.events).toEqual([...REQUEST_EVENTS, 'failed']);
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    await expect(sync.settled).resolves.toBeInstanceOf(OperationAbortedError);
+    await expect(sync.settled).resolves.toEqual(await byDefault.settled);
+    expect(sync.peer.requests).toBe(requests);
+  });
+
+  it.each([
+    { name: 'in flight', abortAt: 20 },
+    { name: 'between two attempts, after a timeout', abortAt: 55 },
+  ])('does not take the abort of the caller $name for its own deadline', async ({ abortAt }) => {
+    // SyncController reports every abort of the caller itself, so this case asks the client.
+    const caller = new AbortController();
+    const client = new DirectPeerSyncClient(new DeferredPeer(), retryingPolicy());
+    const settled = client.exchange({ type: 'sync-request', frontier: {} }, { timeoutMs: 50, signal: caller.signal })
+      .catch((error: Error) => error);
+    await vi.advanceTimersByTimeAsync(abortAt);
+
+    caller.abort();
+
+    await expect(settled).resolves.toBeInstanceOf(OperationAbortedError);
+  });
+
+  it('reports the timeout of the policy when the policy gives its attempts no signal', async () => {
+    const sync = new DirectSync({ timeoutMs: 50 }, new SignallessTimeoutPolicy());
+
+    await vi.advanceTimersByTimeAsync(50);
+
+    await expect(sync.settled).resolves.toMatchObject({
+      name: OperationPolicyTimeoutError.name, code: 'E_OPERATION_POLICY_TIMEOUT', timeoutMs: 50,
+    });
   });
 });
