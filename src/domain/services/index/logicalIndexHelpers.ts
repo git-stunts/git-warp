@@ -162,6 +162,11 @@ function selectEdgeStores(
   };
 }
 
+/** Names a refused direction. An object can have no string form, so only its type is named. */
+function describeDirection(direction: string | object | null | undefined): string {
+  return typeof direction === 'string' || !direction ? String(direction) : `a value of type ${typeof direction}`;
+}
+
 /** Returns the edge store prefix of a lookup direction, or refuses an unsupported one. */
 function edgeStoreDirection(direction: string): 'fwd' | 'rev' {
   if (direction === 'out') {
@@ -170,9 +175,10 @@ function edgeStoreDirection(direction: string): 'fwd' | 'rev' {
   if (direction === 'in') {
     return 'rev';
   }
-  throw new IndexError(`Unsupported logical index edge direction: ${String(direction)}`, {
+  const refused = describeDirection(direction);
+  throw new IndexError(`Unsupported logical index edge direction: ${refused}`, {
     code: IndexError.E_INDEX_INVALID_DIRECTION,
-    context: { direction: String(direction) },
+    context: { direction: refused },
   });
 }
 

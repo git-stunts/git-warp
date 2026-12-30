@@ -199,8 +199,13 @@ function verifySampledNodes(sampled: string[], logicalIndex: LogicalIndex, ctx: 
 
 /** Reports each node that the index holds alive and the state does not, in ascending id order. */
 function verifyNoExtraNodes(state: WarpState, logicalIndex: LogicalIndex, ctx: VerifyCtx): void {
-  const extra = [...logicalIndex.aliveNodeIds()].filter((nodeId) => !state.nodeAlive.contains(nodeId)).sort();
-  for (const nodeId of extra) {
+  const extra: string[] = [];
+  for (const nodeId of logicalIndex.aliveNodeIds()) {
+    if (!state.nodeAlive.contains(nodeId)) {
+      extra.push(nodeId);
+    }
+  }
+  for (const nodeId of extra.sort()) {
     ctx.acc.errors.push({ nodeId, direction: 'alive', expected: ['false'], actual: ['true'] });
   }
 }

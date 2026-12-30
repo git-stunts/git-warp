@@ -175,6 +175,24 @@ describe('runCrossProvider outcomes', () => {
       .rejects.toThrow("'first' threw number 0 but 'second' threw boolean false");
   });
 
+  it.each([
+    { field: 'name', second: new RangeError('same') },
+    { field: 'message', second: new TypeError('other') },
+  ])('reports two failures that differ only in the $field', async ({ second }) => {
+    const run = vi.fn().mockRejectedValueOnce(new TypeError('same')).mockRejectedValueOnce(second);
+
+    await expect(runCrossProvider({ providers: twoProviders(), run, assert: () => {} }))
+      .rejects.toThrow(`'first' threw TypeError same but 'second' threw ${second.name} ${second.message}`);
+  });
+
+  it('compares the third provider with the first', async () => {
+    const providers = [...twoProviders(), { name: 'third', provider: emptyProvider() }];
+    const run = vi.fn().mockResolvedValueOnce(1).mockResolvedValueOnce(1).mockResolvedValueOnce(2);
+
+    await expect(runCrossProvider({ providers, run, assert: () => {} }))
+      .rejects.toThrow("'first' and 'third' returned different results");
+  });
+
   it('refuses to report equivalence with no providers', async () => {
     const run = vi.fn();
 

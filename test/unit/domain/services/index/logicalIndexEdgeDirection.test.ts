@@ -13,7 +13,7 @@ function knowsAndOwns(): LogicalIndex {
 }
 
 /** Calls getEdges as an untyped caller can, with any direction value. */
-function edgesFor(index: LogicalIndex, nodeId: string, direction: string | null | undefined, labelIds?: number[]): object {
+function edgesFor(index: LogicalIndex, nodeId: string, direction: string | object | null | undefined, labelIds?: number[]): object {
   return Reflect.apply(index.getEdges, index, [nodeId, direction, labelIds]);
 }
 
@@ -49,5 +49,11 @@ describe('LogicalIndex.getEdges direction', () => {
       expect(() => edgesFor(index, nodeId, direction)).toThrow(refusal);
       expect(() => edgesFor(index, nodeId, direction, [0])).toThrow(refusal);
     });
+  });
+
+  it.each(['B', 'missing'])('refuses an object that has no string form as direction, for node %s', (nodeId) => {
+    expect(() => edgesFor(knowsAndOwns(), nodeId, Object.create(null) as object)).toThrow(expect.objectContaining({
+      name: 'IndexError', code: 'E_INDEX_INVALID_DIRECTION', context: { direction: 'a value of type object' },
+    }));
   });
 });

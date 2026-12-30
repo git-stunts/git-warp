@@ -87,7 +87,7 @@ describe('runtime host port validation', () => {
 
     it.each([null, undefined])('refuses an installed resolver that returns %s', async (absent) => {
       install(absent);
-      await expect(resolve(undefined)).rejects.toMatchObject({ code });
+      await expect(resolve(undefined)).rejects.toMatchObject({ code, context: { port } });
     });
 
     it.each([...methods])('refuses a port without %s, supplied or resolved', async (method) => {
@@ -97,6 +97,12 @@ describe('runtime host port validation', () => {
       await expect(resolve(malformed)).rejects.toMatchObject(refusal);
       install(malformed);
       await expect(resolve(undefined)).rejects.toMatchObject(refusal);
+    });
+
+    it.each([null, 'x', {}])('refuses a port whose first method is %j and not a function', async (member) => {
+      const malformed = Object.create(valid, { [methods[0]]: { value: member } });
+
+      await expect(resolve(malformed)).rejects.toMatchObject({ code, context: { port, missing: [methods[0]] } });
     });
 
     it('refuses a primitive in place of a port', async () => {
@@ -126,6 +132,11 @@ describe('runtime host port validation', () => {
     await expect(resolvers.resolveConfiguredTrustCrypto(undefined, TRUST_OFF)).resolves.toBeUndefined();
     expect(resolver).not.toHaveBeenCalled();
     await expect(resolvers.resolveConfiguredTrustCrypto(PORTS.trustCrypto, TRUST_OFF)).resolves.toBe(PORTS.trustCrypto);
+  });
+
+  it.each([null, {}])('refuses %j as supplied trust crypto when trust is off', async (trustCrypto) => {
+    await expect(Reflect.apply(resolvers.resolveConfiguredTrustCrypto, null, [trustCrypto, TRUST_OFF]))
+      .rejects.toMatchObject({ code: 'E_TRUST_CRYPTO_REQUIRED', context: { port: 'trustCrypto' } });
   });
 
   it('refuses a runtime storage provider that cannot create storage services', async () => {

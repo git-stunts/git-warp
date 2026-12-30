@@ -1,4 +1,3 @@
-import { requireCommitMessageCodec } from '../services/codec/CommitMessageCodecRequirement.ts';
 import RuntimeHostPortContract from './RuntimeHostPortContract.ts';
 import type ClockPort from '../../ports/ClockPort.ts';
 import type CodecPort from '../../ports/CodecPort.ts';
@@ -120,10 +119,9 @@ const RUNTIME_STORAGE = new RuntimeHostPortContract<RuntimeStorageProviderPort>(
 export async function resolveConfiguredCommitMessageCodec(
   commitMessageCodec: CommitMessageCodecPort | undefined,
 ): Promise<CommitMessageCodecPort> {
-  const resolved = commitMessageCodec === undefined
-    ? await runtimeHostCommitMessageCodecResolver?.()
-    : commitMessageCodec;
-  return COMMIT_MESSAGE_CODEC.require(requireCommitMessageCodec(resolved));
+  return COMMIT_MESSAGE_CODEC.require(
+    commitMessageCodec === undefined ? await runtimeHostCommitMessageCodecResolver?.() : commitMessageCodec,
+  );
 }
 
 export async function resolveConfiguredCodec(codec: CodecPort | undefined): Promise<CodecPort> {

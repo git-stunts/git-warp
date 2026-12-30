@@ -47,6 +47,12 @@ describe('verifyIndex at full coverage', () => {
     expect(result).toEqual({ passed: 8, failed: 1, errors: [extra('GHOST')], seed: 7 });
   });
 
+  it('counts a rate above 1 as full coverage', () => {
+    const ghost = indexOf(stateWith({ extraNodes: ['GHOST'] }));
+
+    expect(verify(stateWith(), ghost, { sampleRate: 2 }).errors).toEqual([extra('GHOST')]);
+  });
+
   it('reports every extra live node in ascending id order', () => {
     const index = indexOf(stateWith({ extraNodes: ['Z2', 'E', 'Z1'] }));
 
@@ -94,14 +100,14 @@ describe('verifyIndex at full coverage', () => {
 });
 
 describe('verifyIndex at sampled coverage', () => {
-  it('checks sampled live nodes of the state only, so it does not report an extra live node', () => {
+  it.each([0.5, 0.99])('does not report an extra live node at rate %d, because it samples the state only', (sampleRate) => {
     const ghost = indexOf(stateWith({ extraNodes: ['GHOST'] }));
 
-    const sampled = verify(stateWith(), ghost, { sampleRate: 0.5 });
+    const sampled = verify(stateWith(), ghost, { sampleRate });
 
     expect(sampled.failed).toBe(0);
     expect(sampled.passed).toBeGreaterThan(0);
-    expect(sampled).toEqual(verify(stateWith(), indexOf(stateWith()), { sampleRate: 0.5 }));
+    expect(sampled).toEqual(verify(stateWith(), indexOf(stateWith()), { sampleRate }));
   });
 
   it('selects the same nodes for the same seed', () => {
