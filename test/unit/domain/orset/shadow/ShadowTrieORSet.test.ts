@@ -163,31 +163,37 @@ describe("ShadowTrieORSet", () => {
       );
     });
 
-    it("targets removal by element even when another element carries the same dot", async () => {
+    // #1120, a stated behavior change: this case asserted removal by owner
+    // (the element that holds the dot stayed alive). A remove is by dot.
+    it("removes by dot when another element holds the observed dot", async () => {
       const { engine } = makeEngine();
-      const sharedDot = new Dot("alice", 1);
+      const observedDot = new Dot("alice", 1);
 
-      await engine.add("node:target", sharedDot);
-      await engine.add("node:other", sharedDot);
-      await engine.removeElement("node:target", new Set([Dot.encode(sharedDot)]));
+      await engine.add("node:other", observedDot);
+      await engine.removeElement("node:target", new Set([Dot.encode(observedDot)]));
 
       expect(await engine.contains("node:target")).toBe(false);
-      expect(await engine.contains("node:other")).toBe(true);
+      expect(await engine.contains("node:other")).toBe(false);
     });
 
+    // #1120, a stated behavior change: the removal of the unknown element
+    // listed the dot that node:target holds, and asserted removal by owner.
+    // That shape is now the by-dot case above. Here the unknown element
+    // lists a dot that no element holds, so every removal stays a no-op.
     it("treats empty, unknown, and unobserved targeted removals as no-ops", async () => {
       const { engine } = makeEngine();
       const dot = new Dot("alice", 1);
       await engine.add("node:target", dot);
 
       await engine.removeElement("node:target", new Set());
-      await engine.removeElement("node:missing", new Set([Dot.encode(dot)]));
+      await engine.removeElement("node:missing", new Set([Dot.encode(new Dot("alice", 3))]));
       await engine.removeElement(
         "node:target",
         new Set([Dot.encode(new Dot("alice", 2))]),
       );
 
       expect(await engine.contains("node:target")).toBe(true);
+      expect(await engine.contains("node:missing")).toBe(false);
     });
 
     it("treats remove of an empty observed-dot set as a no-op", async () => {

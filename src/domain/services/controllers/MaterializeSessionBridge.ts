@@ -214,6 +214,8 @@ async function prepareSessionArtifacts(
   indexPlan: MaterializationIndexRootPlan,
   workspace: MaterializationWorkspacePort,
 ): Promise<PreparedSessionArtifacts> {
+  // A settle can dirty pages (#1120), so it runs before the admission bound counts them.
+  await session.settle();
   const stateOperationBound = session.dirtyPageCount() *
     TRIE_FLUSH_MAX_OPERATIONS_PER_DIRTY_PAGE;
   const operationBound = stateOperationBound + indexPlan.admissionOperationBound +
@@ -290,6 +292,16 @@ async function openReducerSessionFrame(
     },
     { workspace },
   );
+
+  if (baseState !== undefined) {
+    // Every tombstone of the base, not only those that no entry holds: the
+    // trie can hold one under the element that a remove named, and the add
+    // of that dot can arrive under another element (#1120).
+    session.adoptTombstones({
+      nodeDots: baseState.nodeAlive.tombstonesIter(),
+      edgeDots: baseState.edgeAlive.tombstonesIter(),
+    });
+  }
 
   if (baseState !== undefined && roots === undefined) {
     await seedSessionWithORSet({

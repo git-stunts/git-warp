@@ -216,8 +216,45 @@ export default class StateSession {
     return this.#nodeAlive.dirtyPageCount() + this.#edgeAlive.dirtyPageCount();
   }
 
+  /**
+   * Gives the session every tombstoned dot of the state that it starts
+   * from (#1120). A remove is by dot, and the trie can hold a tombstone
+   * under the element that the remove named while the add arrives under
+   * another element. With these dots, such an add arrives tombstoned, and
+   * a session on retained roots does not scan them for tombstones.
+   */
+  adoptTombstones(tombstones: {
+    readonly nodeDots: Iterable<string>;
+    readonly edgeDots: Iterable<string>;
+  }): void {
+    this.#assertOpen();
+    this.#nodeAlive.adoptTombstones(tombstones.nodeDots);
+    this.#edgeAlive.adoptTombstones(tombstones.edgeDots);
+  }
+
+  /**
+   * Stores each tombstone of a remove under every element that holds the
+   * dot (#1120). `close` and `prepareClose` settle by themselves. A caller
+   * that bounds a flush admission from `dirtyPageCount()` settles first,
+   * because a settle can dirty pages.
+   */
+  async settle(): Promise<void> {
+    this.#assertOpen();
+    await this.#settle();
+  }
+
+  /**
+   * Leaf scans that the session paid for tombstones (#1120): one for each
+   * trie whose retained root it opened without the tombstones of its base
+   * state and then added to, and one for each trie that a settle scanned.
+   */
+  leafScanCount(): number {
+    return this.#nodeAlive.leafScanCount() + this.#edgeAlive.leafScanCount();
+  }
+
   async close(): Promise<StateSessionCloseResult> {
     this.#assertOpen();
+    await this.#settle();
     const roots = await this.#flushAndRetain();
     this.#closed = true;
     return roots;
@@ -237,6 +274,7 @@ export default class StateSession {
     this.#assertOpen();
     this.#closePrepared = true;
     try {
+      await this.#settle();
       const prepared = staging === undefined
         ? await this.#prepareFlush()
         : await this.#prepareFlushWithStaging(staging);
@@ -260,6 +298,12 @@ export default class StateSession {
       this.#closePrepared = false;
       throw raw;
     }
+  }
+
+  /** Settles both tries before the dirty pages of the final flush are counted. */
+  async #settle(): Promise<void> {
+    await this.#nodeAlive.settle();
+    await this.#edgeAlive.settle();
   }
 
   async #checkpointIfNeeded(): Promise<void> {

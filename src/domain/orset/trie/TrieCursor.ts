@@ -180,6 +180,15 @@ export default class TrieCursor {
     return this.#dirtyLeaves.size + this.#dirtyBranches.size;
   }
 
+  /**
+   * Whether the cursor reads a persisted root: the root it opened on, or
+   * the one it was last rebased to. Such a trie can hold entries that this
+   * cursor did not write.
+   */
+  hasPersistedRoot(): boolean {
+    return this.#initialRootOid !== null;
+  }
+
   rebase(rootOid: string | null): void {
     if (rootOid !== null && (typeof rootOid !== "string" || rootOid.length === 0)) {
       throw new TrieCursorError(
