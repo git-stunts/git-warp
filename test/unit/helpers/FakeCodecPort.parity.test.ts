@@ -55,7 +55,7 @@ const REFUSED: ReadonlyArray<readonly [string, object, 'encode' | 'decode', stri
   ['a nested map with an object key', { m: new Map([[{}, 'x']]) }, 'encode', 'E_CBOR_MAP_KEY_TYPE'],
   ['a set', { s: new Set(['x']) }, 'decode', 'E_CBOR_DECODE_BOUNDS'],
   ['a regular expression', { r: /x/u }, 'decode', 'E_CBOR_DECODE_BOUNDS'],
-  ['a function', { f: () => 1 }, 'encode', 'undefined'],
+  ['a function', { f: keysOf }, 'encode', 'undefined'],
   ['a symbol', { s: Symbol('x') }, 'encode', 'undefined'],
 ];
 
