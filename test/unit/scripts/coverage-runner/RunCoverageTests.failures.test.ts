@@ -53,6 +53,7 @@ type VitestDoubleOptions = {
   readonly stateErrors?: readonly Error[];
   readonly teardownError?: string;
   readonly exitCode?: number;
+  readonly startError?: Error;
 };
 
 /** The part of a `Vitest` instance that the runner uses. By default its run is complete and passes. */
@@ -73,6 +74,7 @@ class VitestDouble {
   }
 
   start() {
+    if (this.options.startError !== undefined) return Promise.reject(this.options.startError);
     if (this.options.exitCode !== undefined) process.exitCode = this.options.exitCode;
     return Promise.resolve({
       testModules: this.options.finished ?? [new FinishedModule('a.test.ts')],
@@ -155,6 +157,17 @@ describe('coverage runner failure paths in process', () => {
     expect(dependencies.applyLineRatchet).toHaveBeenCalledOnce();
     expect(errors).toHaveBeenCalledExactlyOnceWith('coverage-tests: run failed; coverage ratchet unchanged', failure);
     expect(vitest.closed).toBeGreaterThan(0);
+  });
+
+  it.each([['ratchet'], ['shard', '1/1'], ['merge', '1']])('closes Vitest and exits 1 with the cause when the %s run rejects', async (...args) => {
+    const failure = new Error('controlled run rejection');
+    writeFileSync(join(dependencies.shardDirectory.path, 'blob-1-1.json'), '');
+    const vitest = await run(args, { startError: failure });
+
+    expect(process.exitCode).toBe(1);
+    expect(errors).toHaveBeenCalledExactlyOnceWith('coverage-tests: run failed; coverage ratchet unchanged', failure);
+    expect(dependencies.applyLineRatchet).not.toHaveBeenCalled();
+    expect(vitest.closed).toBe(1);
   });
 
   it('exits 1 when a shard does not finish its files', async () => {
