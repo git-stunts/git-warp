@@ -198,10 +198,11 @@ function hydrateNodePropSet(rawOp: OpLike): OpLike { // nosemgrep: ts-no-like-ty
 }
 
 function hydratePropertyClear(rawOp: OpLike): OpLike { // nosemgrep: ts-no-like-types -- 0025C
-  return new PropertyClear(
-    expectString(rawOp.node, rawOp.type, 'node'),
-    expectString(rawOp.key, rawOp.type, 'key'),
-  );
+  return new PropertyClear({
+    node: expectString(rawOp.node, rawOp.type, 'node'),
+    key: expectString(rawOp.key, rawOp.type, 'key'),
+    previous: hydratePreviousEvents(rawOp.previous),
+  });
 }
 
 function hydrateEdgePropSet(rawOp: OpLike): OpLike { // nosemgrep: ts-no-like-types -- 0025C

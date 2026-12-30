@@ -89,7 +89,8 @@ export default class PatchBuilderPropertyRuntime {
   clearNodeProperty(nodeId: string, key: string): void {
     assertNoReservedBytes(nodeId, 'nodeId');
     assertNoReservedBytes(key, 'key');
-    this.#options.ops.push(new PropertyClear(nodeId, key));
+    const previous = this.#coneWriteBasis()?.nodePropertyPrevious(nodeId, key);
+    this.#options.ops.push(new PropertyClear({ node: nodeId, key, previous }));
     this.#options.observedOperands.add(nodeId);
     this.#options.writes.add(nodeId);
   }
@@ -234,7 +235,7 @@ export default class PatchBuilderPropertyRuntime {
 
   /**
    * The cone basis that the write captured, which holds the versions a
-   * property set replaces (#1334). Without one, the set records no
+   * property set or clear names (#1334). Without one, the write records no
    * previous-version link: the link is missing, and it is not a first write.
    */
   #coneWriteBasis(): ConeWriteBasis | null {

@@ -21,6 +21,7 @@ import EdgePropSet from '../../../../../src/domain/types/ops/EdgePropSet.ts';
 import NodeAdd from '../../../../../src/domain/types/ops/NodeAdd.ts';
 import NodePropSet from '../../../../../src/domain/types/ops/NodePropSet.ts';
 import PropSet from '../../../../../src/domain/types/ops/PropSet.ts';
+import PropertyClear from '../../../../../src/domain/types/ops/PropertyClear.ts';
 import Patch from '../../../../../src/domain/types/Patch.ts';
 import { TickReceipt } from '../../../../../src/domain/types/TickReceipt.ts';
 import { EventId } from '../../../../../src/domain/utils/EventId.ts';
@@ -54,6 +55,8 @@ describe('property op previous events', () => {
     expect('previous' in new EdgePropSet({ ...EDGE, key: 'k', value: 1 })).toBe(false);
     expect('previous' in new NodePropSet({ node: 'n', key: 'k', value: 1 })).toBe(false);
     expect('previous' in new PropSet({ node: 'n', key: 'k', value: 1, previous: undefined })).toBe(false);
+    expect('previous' in new PropertyClear('n', 'k')).toBe(false);
+    expect('previous' in new PropertyClear({ node: 'n', key: 'k', previous: undefined })).toBe(false);
   });
 
   it('keeps an empty array for a first write, distinct from missing', () => {
@@ -61,12 +64,16 @@ describe('property op previous events', () => {
     expect(op).toMatchObject({ node: 'n', key: 'k', value: 1, previous: [] });
     expect(Object.isFrozen(op.previous)).toBe(true);
     expect(Object.isFrozen(op)).toBe(true);
+    const clear = new PropertyClear({ node: 'n', key: 'k', previous: [] });
+    expect(clear).toMatchObject({ node: 'n', key: 'k', previous: [] });
+    expect(Object.isFrozen(clear)).toBe(true);
   });
 
   it('orders and deduplicates the events so one write has one encoding', () => {
     expect(linked('k', 1, [E2, E0, E2, E1]).previous).toEqual([E0, E1, E2]);
     expect(new EdgePropSet({ ...EDGE, key: 'k', value: 1, previous: [E1, E0] }).previous).toEqual([E0, E1]);
     expect(new PropSet({ node: 'n', key: 'k', value: 1, previous: [E1, E0] }).previous).toEqual([E0, E1]);
+    expect(new PropertyClear({ node: 'n', key: 'k', previous: [E1, E0, E1] }).previous).toEqual([E0, E1]);
   });
 
   it('names as many events as a graph has writer chains, and refuses one more', () => {
@@ -75,6 +82,8 @@ describe('property op previous events', () => {
     expect(linked('k', 1, events).previous).toHaveLength(PREVIOUS_EVENTS_LIMIT);
     expect(() => linked('k', 1, [...events, E0])).toThrow(PatchError);
     expect(() => LWWRegister.set(E1, 1, [...events, E0])).toThrow(PatchError);
+    expect(() => new PropertyClear({ node: 'n', key: 'k', previous: [...events, E0] })).toThrow(PatchError);
+    expect(() => LWWRegister.clear(E1, [...events, E0])).toThrow(PatchError);
   });
 
   it('refuses a previous list that holds anything but events', () => {
@@ -91,6 +100,8 @@ describe('property op previous events', () => {
   it('validates the fields of a write given as one object like the positional form', () => {
     expect(() => new NodePropSet({ node: '', key: 'k', value: 1, previous: [] })).toThrow(PatchError);
     expect(() => new PropSet({ node: 'n', key: '', value: 1, previous: [] })).toThrow(PatchError);
+    expect(() => new PropertyClear({ node: '', key: 'k', previous: [] })).toThrow(PatchError);
+    expect(() => new PropertyClear({ node: 'n', key: '', previous: [] })).toThrow(PatchError);
   });
 
   it('carries the link across lowering to the wire PropSet and back to canonical', () => {
@@ -115,27 +126,32 @@ describe('property op previous events', () => {
     expect(normalizeRawOp({ type: 'NodePropSet', node: 'n', key: 'k', value: 1, previous: [] })).toMatchObject({ type: 'NodePropSet', previous: [] });
     expect(normalizeRawOp({ type: 'EdgePropSet', ...EDGE, key: 'k', value: 1, previous: [E1] })).toMatchObject({ type: 'EdgePropSet', previous: [E1] });
     expect('previous' in normalizeRawOp({ type: 'NodePropSet', node: 'n', key: 'k', value: 1 })).toBe(false);
+    expect(normalizeRawOp({ type: 'PropertyClear', node: 'n', key: 'k', previous: [E0] })).toMatchObject({ type: 'PropertyClear', previous: [E0] });
+    expect('previous' in normalizeRawOp({ type: 'PropertyClear', node: 'n', key: 'k' })).toBe(false);
   });
 });
 
 describe('property register previous events', () => {
-  it('keeps the link a set register is given, in event order, and none on a clear', () => {
+  it('keeps the link a set or cleared register is given, in event order, and none when it is given none', () => {
     expect(LWWRegister.set(E1, 1, [E2, E0, E0]).previous).toEqual([E0, E2]);
     expect(Object.isFrozen(LWWRegister.set(E1, 1, []).previous)).toBe(true);
     expect(LWWRegister.set(E1, 1).previous).toBeUndefined();
     expect(LWWRegister.clear(E1).previous).toBeUndefined();
+    expect(LWWRegister.clear(E1, [E2, E0, E0])).toMatchObject({ cleared: true, value: null, previous: [E0, E2] });
     // @ts-expect-error -- a plain object is not an EventId
     expect(() => LWWRegister.set(E1, 1, [{ lamport: 1 }])).toThrow(PatchError);
   });
 
   it('joins two forms of one event in either order: a link wins over none, and the greater link over the other', () => {
-    const forms = [undefined, [], [E0], [E0, E1], [E0, E2], [E1]].map((previous) => LWWRegister.set(E2, 1, previous));
-    forms.forEach((low, index) => {
-      for (const high of forms.slice(index)) {
-        expect(LWWRegister.max(low, high)).toBe(high);
-        expect(LWWRegister.max(high, low).previous).toEqual(high.previous);
-      }
-    });
+    const links = [undefined, [], [E0], [E0, E1], [E0, E2], [E1]];
+    for (const forms of [links.map((previous) => LWWRegister.set<number | null>(E2, 1, previous)), links.map((previous) => LWWRegister.clear<number>(E2, previous))]) {
+      forms.forEach((low, index) => {
+        for (const high of forms.slice(index)) {
+          expect(LWWRegister.max(low, high)).toBe(high);
+          expect(LWWRegister.max(high, low).previous).toEqual(high.previous);
+        }
+      });
+    }
   });
 
   it('keeps the link, the event and the cleared mark when its value is replaced', () => {
@@ -143,7 +159,7 @@ describe('property register previous events', () => {
     expect(copied).toMatchObject({ eventId: E1, value: 'one', cleared: false });
     expect(copied.previous).toEqual([E0]);
     expect(LWWRegister.set(E1, 1).withValue(2).previous).toBeUndefined();
-    expect(LWWRegister.clear(E1).withValue(null)).toMatchObject({ cleared: true, value: null });
+    expect(LWWRegister.clear(E1, [E0]).withValue(null)).toMatchObject({ cleared: true, value: null, previous: [E0] });
   });
 
   it('keeps the link in an immutable snapshot of the state and in a projection of that snapshot', () => {
@@ -153,6 +169,20 @@ describe('property register previous events', () => {
     const key = encodePropKey('n', 'k');
     expect(new Map(snapshot.prop).get(key)?.previous).toEqual([E0]);
     expect(createStateReaderProjectionState(snapshot).getEncodedProp(key)?.previous).toEqual([E0]);
+  });
+
+  it('keeps the link of a clear in the state, in its snapshot and in the receipt, and a later set keeps its own', () => {
+    const state = WarpState.empty();
+    const clear = new PropertyClear({ node: 'n', key: 'k', previous: [E0] });
+    const { receipt } = applyWithReceipt(state, { ...patchOf(2, []), ops: [clear, new PropertyClear('n', 'old')] }, SHA_B);
+    const key = encodePropKey('n', 'k');
+    expect(receipt.ops[0]).toMatchObject({ op: 'PropertyClear', result: 'applied', previous: [E0] });
+    expect(receipt.ops[1]).toMatchObject({ op: 'PropertyClear', result: 'applied' });
+    expect(receipt.ops[1]).not.toHaveProperty('previous');
+    expect(state.getEncodedProp(key)).toMatchObject({ cleared: true, previous: [E0] });
+    expect(new Map(createImmutableWarpStateSnapshot(state).prop).get(key)).toMatchObject({ cleared: true, previous: [E0] });
+    applyWithReceipt(state, patchOf(3, [linked('k', 1, [E1])]), SHA_C);
+    expect(state.getEncodedProp(key)).toMatchObject({ value: 1, previous: [E1] });
   });
 
   it('names the version before it, and the winner carries its own link', () => {
@@ -244,12 +274,15 @@ describe('session reducer previous events', () => {
       linked('b', 0, [E1, E0]),
       new NodePropSet('n', 'c', 0),
       new EdgePropSet({ ...EDGE, key: 'w', value: 1, previous: [E0] }),
+      new PropertyClear({ node: 'n', key: 'd', previous: [E1, E0] }),
     ];
     const patch = new Patch({ writer: 'alice', lamport: 1, context: {}, ops });
     const { receipts } = await reducePatchesInSession([{ patch, sha: SHA_A }], frame, { receipts: true });
     const memory = applyWithReceipt(WarpState.empty(), patch, SHA_A).receipt;
     expect(receipts[0]?.ops).toEqual(memory.ops);
-    const [add, first, both, missing, edge] = receipts[0]?.ops ?? [];
+    const [add, first, both, missing, edge, clear] = receipts[0]?.ops ?? [];
+    expect(clear).toMatchObject({ op: 'PropertyClear', result: 'applied', previous: [E0, E1] });
+    expect(frame.prop.get(encodePropKey('n', 'd'))).toMatchObject({ cleared: true, previous: [E0, E1] });
     expect(add).not.toHaveProperty('previous');
     expect(first).toMatchObject({ op: 'NodePropSet', result: 'applied', previous: [] });
     expect(both).toMatchObject({ previous: [E0, E1] });

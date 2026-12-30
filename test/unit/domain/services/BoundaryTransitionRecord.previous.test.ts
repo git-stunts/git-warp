@@ -7,7 +7,9 @@ import WarpState from '../../../../src/domain/services/state/WarpState.ts';
 import EdgePropSet from '../../../../src/domain/types/ops/EdgePropSet.ts';
 import NodePropSet from '../../../../src/domain/types/ops/NodePropSet.ts';
 import PropSet from '../../../../src/domain/types/ops/PropSet.ts';
+import PropertyClear from '../../../../src/domain/types/ops/PropertyClear.ts';
 import Patch from '../../../../src/domain/types/Patch.ts';
+import type { PatchOp } from '../../../../src/domain/types/ops/unions.ts';
 import { EventId } from '../../../../src/domain/utils/EventId.ts';
 import BtrCodecAdapter from '../../../../src/infrastructure/adapters/BtrCodecAdapter.ts';
 import NodeCryptoAdapter from '../../../../src/infrastructure/adapters/NodeCryptoAdapter.ts';
@@ -22,15 +24,16 @@ const EDGE = { from: 'a', to: 'b', label: 'l' };
 type WireOperation = { previous?: Array<{ lamport: number }> };
 type WireRecord = { P: Array<{ patch: { ops: WireOperation[] } }> };
 
-function setsOf(previous?: readonly EventId[]) {
+function writesOf(previous?: readonly EventId[]) {
   return [
     new PropSet({ node: 'n', key: 'wire', value: 1, previous }),
     new NodePropSet({ node: 'n', key: 'node', value: 1, previous }),
     new EdgePropSet({ ...EDGE, key: 'edge', value: 1, previous }),
+    new PropertyClear({ node: 'n', key: 'cleared', previous }),
   ];
 }
 
-async function recordOf(ops: ReturnType<typeof setsOf>) {
+async function recordOf(ops: readonly PatchOp[]) {
   const patch = new Patch({ schema: 3, writer: 'w1', lamport: 3, context: {}, ops });
   return await createBTR(WarpState.empty(), new ProvenancePayload([new PatchEntry({ sha: 'c'.repeat(40), patch })]), {
     key: 'k', crypto, timestamp: '2026-12-30T12:00:00.000Z', btrCodec, stateCodec,
@@ -48,15 +51,15 @@ function forged(bytes: Uint8Array, change: (op: WireOperation) => void) {
 
 describe('boundary transition records with previous-version links', () => {
   it('keeps each link in a round trip, verifies it and replays it', async () => {
-    const decoded = forged(btrCodec.encodeRecord(await recordOf(setsOf([OTHER, EVENT]))), () => undefined);
-    expect(decoded.P[0]?.patch.ops.map((op) => ('previous' in op ? op.previous : null))).toEqual([[EVENT, OTHER], [EVENT, OTHER], [EVENT, OTHER]]);
+    const decoded = forged(btrCodec.encodeRecord(await recordOf(writesOf([OTHER, EVENT]))), () => undefined);
+    expect(decoded.P[0]?.patch.ops.map((op) => ('previous' in op ? op.previous : null))).toEqual([[EVENT, OTHER], [EVENT, OTHER], [EVENT, OTHER], [EVENT, OTHER]]);
     expect(await verifyBTR(decoded, 'k', { crypto, btrCodec, stateCodec })).toMatchObject({ valid: true });
     expect(await replayBTR(decoded, { crypto, stateCodec })).toMatchObject({ h_out: decoded.h_out });
   });
 
   it('refuses a record whose link was changed, removed or added on the wire', async () => {
-    const linked = btrCodec.encodeRecord(await recordOf(setsOf([EVENT])));
-    const bare = btrCodec.encodeRecord(await recordOf(setsOf()));
+    const linked = btrCodec.encodeRecord(await recordOf(writesOf([EVENT])));
+    const bare = btrCodec.encodeRecord(await recordOf(writesOf()));
     const records = [
       forged(linked, (op) => { op.previous = [{ ...OTHER }]; }),
       forged(linked, (op) => { delete op.previous; }),
@@ -68,14 +71,22 @@ describe('boundary transition records with previous-version links', () => {
     }
   });
 
+  it('refuses a record in which only the link of a clear was changed on the wire', async () => {
+    const linked = btrCodec.encodeRecord(await recordOf([new PropertyClear({ node: 'n', key: 'k', previous: [EVENT] })]));
+    for (const change of [(op: WireOperation) => { delete op.previous; }, (op: WireOperation) => { op.previous = []; }]) {
+      expect(await verifyBTR(forged(linked, change), 'k', { crypto, btrCodec, stateCodec })).toMatchObject({ valid: false });
+    }
+  });
+
   it('writes an operation without a link as before, so its signature does not change', async () => {
-    const record = await recordOf(setsOf());
+    const record = await recordOf(writesOf());
     const wire = stateCodec.decode<WireRecord>(btrCodec.encodeRecord(record));
     expect(wire.P[0]?.patch.ops).toEqual([
       { type: 'PropSet', node: 'n', key: 'wire', value: 1 },
       { type: 'NodePropSet', node: 'n', key: 'node', value: 1 },
       { type: 'EdgePropSet', ...EDGE, key: 'edge', value: 1 },
+      { type: 'PropertyClear', node: 'n', key: 'cleared' },
     ]);
-    expect(wire.P[0]?.patch.ops.map((op) => 'previous' in op)).toEqual([false, false, false]);
+    expect(wire.P[0]?.patch.ops.map((op) => 'previous' in op)).toEqual([false, false, false, false]);
   });
 });
