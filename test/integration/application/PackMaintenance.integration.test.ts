@@ -50,6 +50,18 @@ async function plumbingWhoseRepack(path: string, ends: () => RepackResult): Prom
   return { plumbing, starts: () => starts };
 }
 
+/** Records the time limit that the process runner of plumbing gets for each Git command. The runner still runs it. */
+function recordTimeLimits(plumbing: GitPlumbing): Map<string, number[]> {
+  const run = Reflect.get(plumbing, 'runner');
+  const limits = new Map<string, number[]>();
+  Reflect.set(plumbing, 'runner', async (options: { readonly args: readonly string[]; readonly timeout: number }) => {
+    const command = String(options.args[0]);
+    limits.set(command, [...(limits.get(command) ?? []), options.timeout]);
+    return await run(options);
+  });
+  return limits;
+}
+
 /** A clone that left the blobs at its remote, with one promisor pack and no automatic GC. */
 async function partialClone(): Promise<string> {
   const source = await repository();
@@ -237,11 +249,25 @@ describe('pack maintenance on real Git (#1041)', () => {
     expect(logger.warnings).toEqual([[warning, expect.objectContaining({ packsBefore: PACK_COUNT_THRESHOLD + 1 })]]);
   });
 
-  it('takes a repack that ends after 31 seconds, before the process deadline, as completed', async () => {
+  it('gives the repack process 1,800,000 ms, and leaves every other command at the default of plumbing', async () => {
+    const path = await repository();
+    writePacks(path, PACK_COUNT_THRESHOLD + 1);
+    const plumbing = await openDefaultGitPlumbing(path);
+    const limits = recordTimeLimits(plumbing);
+
+    await maintainWith(plumbing);
+
+    expect(limits.get('repack')).toEqual([1_800_000]);
+    limits.delete('repack');
+    expect([...new Set([...limits.values()].flat())]).toEqual([120_000]);
+    expect(packFiles(path).length).toBeLessThanOrEqual(PACK_COUNT_THRESHOLD);
+  });
+
+  it('takes a repack that ends just before its process deadline as completed', async () => {
     const path = await repository();
     writePacks(path, PACK_COUNT_THRESHOLD + 1);
     vi.useFakeTimers({ toFake: ['performance'] });
-    const { plumbing, starts } = await plumbingWhoseRepack(path, () => { vi.advanceTimersByTime(31_000); return { code: 0, stderr: '' }; });
+    const { plumbing, starts } = await plumbingWhoseRepack(path, () => { vi.advanceTimersByTime(1_799_999); return { code: 0, stderr: '' }; });
     const logger = new CapturingLogger();
 
     await maintainWith(plumbing, logger);

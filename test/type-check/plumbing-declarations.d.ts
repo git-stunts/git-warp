@@ -14,6 +14,7 @@ declare module '@git-stunts/plumbing' {
       readonly totalTimeout: number;
       getDelay(_attempt: number): number;
     };
+    readonly timeout?: number;
   };
 
   export class CommandRetryPolicy {

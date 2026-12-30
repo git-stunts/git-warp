@@ -60,8 +60,9 @@ export default class CheckpointTailAdmissionBinding {
   /**
    * Refuses the checkpoint basis that `source` is about to admit when it was
    * marked at creation as holding owned graph reference facts and the bound
-   * admission is closed (#1310). It reads only the mark, never the checkpoint
-   * state. A look-alike mark is refused, so a basis cannot skip the check.
+   * admission is closed (#1310). An unbound source is refused for any mark
+   * (#1324), so no basis is read without a policy. It reads only the mark,
+   * never the checkpoint state. A look-alike mark is refused, so a basis cannot skip the check.
    * #814 deletes the mark with the legacy checkpoint-tail readers.
    */
   static requireAdmittedMark(source: CheckpointTailOpticSource, checkpointSha: string, mark: SavedOwnedReferenceMark): void {
@@ -72,10 +73,11 @@ export default class CheckpointTailAdmissionBinding {
         { context: { field: 'ownedReferences' } },
       );
     }
+    const admission = CheckpointTailAdmissionBinding.of(source);
     if (!mark.holdsOwnedFacts) {
       return;
     }
-    const refusal = CheckpointTailAdmissionBinding.of(source).markObstruction(`checkpoint ${checkpointSha}`);
+    const refusal = admission.markObstruction(`checkpoint ${checkpointSha}`);
     if (refusal !== null) {
       throw refusal.toError();
     }
