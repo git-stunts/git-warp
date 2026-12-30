@@ -9,9 +9,13 @@
 
 import computeShardKey from '../../utils/shardKey.ts';
 import type { RoaringBitmapSubset } from '../../utils/roaring.ts';
-import type { NeighborEdge } from '../../../ports/NeighborProviderPort.ts';
+import IndexError from '../../errors/IndexError.ts';
+import type { Direction, NeighborEdge } from '../../../ports/NeighborProviderPort.ts';
 
 // ── Public types ─────────────────────────────────────────────────────────────
+
+/** The directions that one logical index edge lookup supports; `both` is the caller's union of two lookups. */
+export type EdgeLookupDirection = Exclude<Direction, 'both'>;
 
 /**
  * Runtime interface for a fully-hydrated logical bitmap index.
@@ -24,7 +28,13 @@ export interface LogicalIndex {
   getNodeId(globalId: number): string | undefined;
   getLabelRegistry(): Map<string, number>;
   isAlive(nodeId: string): boolean;
-  getEdges(nodeId: string, direction: string, filterLabelIds?: number[]): NeighborEdge[];
+  /** The id of each node that the index holds alive, in no stated order. */
+  aliveNodeIds(): Iterable<string>;
+  /**
+   * Returns the edges of one node in one direction. Any other direction is
+   * refused with `E_INDEX_INVALID_DIRECTION`, whether or not the node exists.
+   */
+  getEdges(nodeId: string, direction: EdgeLookupDirection, filterLabelIds?: number[]): NeighborEdge[];
 }
 
 /**
@@ -152,18 +162,38 @@ function selectEdgeStores(
   };
 }
 
+/** Names a refused direction. An object can have no string form, so only its type is named. */
+function describeDirection(direction: string | object | null | undefined): string {
+  return typeof direction === 'string' || !direction ? String(direction) : `a value of type ${typeof direction}`;
+}
+
+/** Returns the edge store prefix of a lookup direction, or refuses an unsupported one. */
+function edgeStoreDirection(direction: string): 'fwd' | 'rev' {
+  if (direction === 'out') {
+    return 'fwd';
+  }
+  if (direction === 'in') {
+    return 'rev';
+  }
+  const refused = describeDirection(direction);
+  throw new IndexError(`Unsupported logical index edge direction: ${refused}`, {
+    code: IndexError.E_INDEX_INVALID_DIRECTION,
+    context: { direction: refused },
+  });
+}
+
 /**
  * Resolves edges for a specific node and direction from index maps.
  */
 export function resolveEdgesForNode(
   maps: IndexMaps,
-  query: { nodeId: string; direction: 'in' | 'out'; filterLabelIds?: number[] },
+  query: { nodeId: string; direction: EdgeLookupDirection; filterLabelIds?: number[] },
 ): NeighborEdge[] {
+  const dir = edgeStoreDirection(query.direction);
   const gid = maps.n2g.get(query.nodeId);
   if (gid === undefined) {
     return [];
   }
-  const dir = query.direction === 'out' ? 'fwd' : 'rev';
   const { store, byOwner } = selectEdgeStores(maps, dir);
   if (query.filterLabelIds === undefined || query.filterLabelIds === null) {
     return resolveAllLabels(byOwner, { gid, i2l: maps.i2l, g2n: maps.g2n });
@@ -187,6 +217,18 @@ export function checkAlive(
   return bitmap !== undefined ? bitmap.has(gid) : false;
 }
 
+/** Yields each known node id that the alive bitmaps hold; an id kept for a removed node is left out. */
+function* aliveNodeIds(
+  n2g: Map<string, number>,
+  alive: Map<string, RoaringBitmapSubset>,
+): Generator<string> {
+  for (const nodeId of n2g.keys()) {
+    if (checkAlive(n2g, alive, nodeId)) {
+      yield nodeId;
+    }
+  }
+}
+
 /**
  * Builds a LogicalIndex object from decoded shard maps.
  */
@@ -197,11 +239,11 @@ export function buildLogicalIndex(maps: IndexMaps): LogicalIndex {
     getNodeId: (globalId) => g2n.get(globalId),
     getLabelRegistry: () => lr,
     isAlive: (nodeId) => checkAlive(n2g, alive, nodeId),
-    getEdges(nodeId: string, direction: string, filterLabelIds?: number[]): NeighborEdge[] {
-      const dir = direction as 'in' | 'out';
+    aliveNodeIds: () => aliveNodeIds(n2g, alive),
+    getEdges(nodeId: string, direction: EdgeLookupDirection, filterLabelIds?: number[]): NeighborEdge[] {
       return resolveEdgesForNode(
         maps,
-        { nodeId, direction: dir, ...(filterLabelIds ? { filterLabelIds } : {}) },
+        { nodeId, direction, ...(filterLabelIds ? { filterLabelIds } : {}) },
       );
     },
   };

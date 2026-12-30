@@ -110,8 +110,8 @@ class ProvenanceIndex {
     return entries;
   }
 
-  serialize({ codec }: { codec?: CodecPort } = {}): Uint8Array {
-    const c = requireCodec(codec, 'ProvenanceIndex.serialize');
+  serialize(options: { codec: CodecPort }): Uint8Array {
+    const c = requireCodec(options?.codec, 'ProvenanceIndex.serialize');
     return c.encode({ version: 1, entries: this.#sortedEntries() });
   }
 
@@ -123,8 +123,8 @@ class ProvenanceIndex {
     return index;
   }
 
-  static deserialize(buffer: Uint8Array, { codec }: { codec?: CodecPort } = {}): ProvenanceIndex {
-    const c = requireCodec(codec, 'ProvenanceIndex.deserialize');
+  static deserialize(buffer: Uint8Array, options: { codec: CodecPort }): ProvenanceIndex {
+    const c = requireCodec(options?.codec, 'ProvenanceIndex.deserialize');
     const obj = c.decode<{ version?: number; entries?: Array<[string, string[]]> }>(buffer);
     ProvenanceIndex.#validateSerialized(obj);
     return new ProvenanceIndex(ProvenanceIndex.#buildIndex(obj.entries ?? []));

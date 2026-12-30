@@ -59,7 +59,12 @@ export default abstract class MaterializeCapability {
 
   /** @deprecated ALL materialization APIs are deprecated in favor of pure Optic lenses and unmaterialized Intent admission. */
   abstract materializeAt(_checkpointSha: string): Promise<SnapshotWarpState>;
-  /** Diagnostic/substrate index verification; not an application read path. */
+  /**
+   * Diagnostic/substrate index verification; not an application read path.
+   *
+   * `sampleRate` 1 checks every live node and reports each node that only the index holds alive.
+   * A lower rate (default 0.1) checks a seeded sample of the live nodes and reports no extra node.
+   */
   abstract verifyIndex(_options?: { seed?: number; sampleRate?: number }): IndexVerifyResult;
   /** Diagnostic/substrate cache invalidation; not an application read path. */
   abstract invalidateIndex(): void;

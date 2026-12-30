@@ -63,12 +63,12 @@ function buildStateV5({ nodes = [] as any[], edges = [] as any[], props = [] as 
 describe('CheckpointSerializer', () => {
   describe('serializeFullState / deserializeFullState', () => {
     it('throws when buffer is null', () => {
-      expect(() => deserializeFullState(null as never))
+      expect(() => deserializeFullState(null as never, { codec: defaultCodec }))
         .toThrow('Checkpoint state buffer is missing');
     });
 
     it('throws when buffer is undefined', () => {
-      expect(() => deserializeFullState(undefined as never))
+      expect(() => deserializeFullState(undefined as never, { codec: defaultCodec }))
         .toThrow('Checkpoint state buffer is missing');
     });
 
