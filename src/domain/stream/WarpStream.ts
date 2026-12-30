@@ -132,8 +132,11 @@ export default class WarpStream<T> {
    * branch continues. The source closes when the last branch retires.
    *
    * The backlog of a branch that is never read grows with the reads of the
-   * other branch, so its owner must retire it. When this stream has a signal,
-   * a branch can retire only after its first pull or on an abort.
+   * other branch, so its owner must retire it. A branch that has a signal, or
+   * that is behind pipe(), can retire only after its first pull or on an abort.
+   *
+   * When the source fails, each branch raises the failure at its next read, and
+   * a slower branch does not get its backlog.
    */
   tee(): [WarpStream<T>, WarpStream<T>] {
     const source = this._withCancellation();

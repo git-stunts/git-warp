@@ -3,7 +3,7 @@ import type { IntentAdmissionReceipt } from '../../../src/domain/admission/Inten
 import WarpError from '../../../src/domain/errors/WarpError.ts';
 import type { WarpIntentDescriptor } from '../../../src/domain/types/WarpIntentDescriptor.ts';
 import WarpWorldline from '../../../src/domain/WarpWorldline.ts';
-import ProjectionHandle from '../../../src/domain/services/ProjectionHandle.ts';
+import type ProjectionHandle from '../../../src/domain/services/ProjectionHandle.ts';
 import WasmVerifiedAdmissionService from '../../../src/domain/services/admission/WasmVerifiedAdmissionService.ts';
 import {
   testDerivedIntentAdmissionReceipt,
@@ -20,13 +20,7 @@ function createStubWorldline(admitIntent: AdmitIntent): WarpWorldline {
     worldlineName: 'events',
     writerId: 'agent-1',
     commitPatch: async () => 'patch-sha',
-    createWorldline: () => new ProjectionHandle({
-      graph: {
-        observer: async () => {
-          throw new Error('unused observer path');
-        },
-      },
-    }),
+    createWorldline: vi.fn<() => ProjectionHandle>(),
     admitIntent,
   });
 }

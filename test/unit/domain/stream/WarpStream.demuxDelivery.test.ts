@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { assert, describe, expect, it } from 'vitest';
 import WarpStream from '../../../../src/domain/stream/WarpStream.ts';
 
 const FAILURE = new Error('source failed');
@@ -17,9 +17,7 @@ function demuxByLetter(stream: WarpStream<string>): { a: AsyncIterator<string>; 
 
 function iteratorOf(branches: Map<string, WarpStream<string>>, key: string): AsyncIterator<string> {
   const branch = branches.get(key);
-  if (branch === undefined) {
-    throw new Error(`missing branch ${key}`);
-  }
+  assert(branch !== undefined, `missing branch ${key}`);
   return branch[Symbol.asyncIterator]();
 }
 
