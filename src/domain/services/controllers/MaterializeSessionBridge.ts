@@ -214,6 +214,8 @@ async function prepareSessionArtifacts(
   indexPlan: MaterializationIndexRootPlan,
   workspace: MaterializationWorkspacePort,
 ): Promise<PreparedSessionArtifacts> {
+  // A settle can dirty pages (#1120), so it runs before the admission bound counts them.
+  await session.settle();
   const stateOperationBound = session.dirtyPageCount() *
     TRIE_FLUSH_MAX_OPERATIONS_PER_DIRTY_PAGE;
   const operationBound = stateOperationBound + indexPlan.admissionOperationBound +
@@ -290,6 +292,16 @@ async function openReducerSessionFrame(
     },
     { workspace },
   );
+
+  if (baseState !== undefined) {
+    // Every tombstone of the base, not only those that no entry holds: the
+    // trie can hold one under the element that a remove named, and the add
+    // of that dot can arrive under another element (#1120).
+    session.adoptTombstones({
+      nodeDots: baseState.nodeAlive.tombstonesIter(),
+      edgeDots: baseState.edgeAlive.tombstonesIter(),
+    });
+  }
 
   if (baseState !== undefined && roots === undefined) {
     await seedSessionWithORSet({
@@ -401,13 +413,16 @@ function sessionMaterializationRoot(token: string | null): MaterializationRoot {
     : MaterializationRoot.retained(new BundleHandle(token));
 }
 
+/**
+ * Adds every entry of the base to the session. The session adopted the
+ * base's tombstones first, so each tombstoned dot arrives tombstoned.
+ */
 async function seedSessionWithORSet(args: {
   readonly session: StateSession;
   readonly kind: "node" | "edge";
   readonly source: ORSet;
 }): Promise<void> {
   for (const [element, dots] of args.source.entriesIter()) {
-    const tombstones = new Set<string>();
     for (const encodedDot of dots) {
       const dot = Dot.decode(encodedDot);
       if (args.kind === "node") {
@@ -415,17 +430,6 @@ async function seedSessionWithORSet(args: {
       } else {
         await args.session.addEdge(element, dot);
       }
-      if (args.source.isTombstoned(encodedDot)) {
-        tombstones.add(encodedDot);
-      }
-    }
-    if (tombstones.size === 0) {
-      continue;
-    }
-    if (args.kind === "node") {
-      await args.session.removeNode(element, tombstones);
-    } else {
-      await args.session.removeEdge(element, tombstones);
     }
   }
 }
