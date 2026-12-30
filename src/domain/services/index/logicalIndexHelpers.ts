@@ -28,6 +28,8 @@ export interface LogicalIndex {
   getNodeId(globalId: number): string | undefined;
   getLabelRegistry(): Map<string, number>;
   isAlive(nodeId: string): boolean;
+  /** The id of each node that the index holds alive, in no stated order. */
+  aliveNodeIds(): Iterable<string>;
   /**
    * Returns the edges of one node in one direction. Any other direction is
    * refused with `E_INDEX_INVALID_DIRECTION`, whether or not the node exists.
@@ -209,6 +211,18 @@ export function checkAlive(
   return bitmap !== undefined ? bitmap.has(gid) : false;
 }
 
+/** Yields each known node id that the alive bitmaps hold; an id kept for a removed node is left out. */
+function* aliveNodeIds(
+  n2g: Map<string, number>,
+  alive: Map<string, RoaringBitmapSubset>,
+): Generator<string> {
+  for (const nodeId of n2g.keys()) {
+    if (checkAlive(n2g, alive, nodeId)) {
+      yield nodeId;
+    }
+  }
+}
+
 /**
  * Builds a LogicalIndex object from decoded shard maps.
  */
@@ -219,6 +233,7 @@ export function buildLogicalIndex(maps: IndexMaps): LogicalIndex {
     getNodeId: (globalId) => g2n.get(globalId),
     getLabelRegistry: () => lr,
     isAlive: (nodeId) => checkAlive(n2g, alive, nodeId),
+    aliveNodeIds: () => aliveNodeIds(n2g, alive),
     getEdges(nodeId: string, direction: EdgeLookupDirection, filterLabelIds?: number[]): NeighborEdge[] {
       return resolveEdgesForNode(
         maps,
