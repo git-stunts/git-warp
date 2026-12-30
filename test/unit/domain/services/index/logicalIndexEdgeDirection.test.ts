@@ -1,5 +1,4 @@
-import { describe, expect, it } from 'vitest';
-import IndexError from '../../../../../src/domain/errors/IndexError.ts';
+import { assert, describe, expect, it } from 'vitest';
 import LogicalIndexBuildService from '../../../../../src/domain/services/index/LogicalIndexBuildService.ts';
 import LogicalIndexReader, { type LogicalIndex } from '../../../../../src/domain/services/index/LogicalIndexReader.ts';
 import { fixtureToState, makeFixture } from '../../../../helpers/fixtureDsl.ts';
@@ -22,9 +21,7 @@ describe('LogicalIndex.getEdges direction', () => {
   it('keeps the outbound and inbound results, with and without a label filter', () => {
     const index = knowsAndOwns();
     const owns = index.getLabelRegistry().get('owns');
-    if (owns === undefined) {
-      throw new IndexError('the fixture registers the owns label');
-    }
+    assert(owns !== undefined, 'the fixture registers the owns label');
 
     expect(index.getEdges('A', 'out')).toEqual([{ neighborId: 'B', label: 'knows' }]);
     expect(index.getEdges('A', 'in')).toEqual([]);

@@ -151,6 +151,13 @@ describe('runCrossProvider outcomes', () => {
       .rejects.toThrow("Provider 'first' threw unexpectedly: null");
   });
 
+  it('names the provider whose returned value the assertion rejects', async () => {
+    const assert = () => { throw new Error('wrong value'); };
+
+    await expect(runCrossProvider({ providers: twoProviders(), run: vi.fn().mockResolvedValue(1), assert }))
+      .rejects.toThrow("Provider 'first' failed assertion: wrong value");
+  });
+
   it('keeps checking matching and differing returned values', async () => {
     const assert = vi.fn();
     await runCrossProvider({ providers: twoProviders(), run: vi.fn().mockResolvedValue([1]), assert });

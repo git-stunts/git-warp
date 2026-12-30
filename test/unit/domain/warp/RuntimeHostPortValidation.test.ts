@@ -56,6 +56,9 @@ const PORT_CASES = [
   },
 ] as const;
 
+/** The ports that a runtime cannot open without; it opens without the two sync ports. */
+const REQUIRED_PORT_CASES = PORT_CASES.filter(({ port }) => port !== 'httpClient' && port !== 'operationPolicy');
+
 /** The valid port with one method taken away. */
 function without(valid: object, method: string): object {
   return Object.create(valid, { [method]: { value: undefined } });
@@ -101,21 +104,10 @@ describe('runtime host port validation', () => {
     });
   });
 
-  it.each([
-    ['codec', 'E_CODEC_REQUIRED'],
-    ['crypto', 'E_CRYPTO_REQUIRED'],
-    ['random', 'E_RANDOM_REQUIRED'],
-    ['clock', 'E_CLOCK_REQUIRED'],
-    ['trustCrypto', 'E_TRUST_CRYPTO_REQUIRED'],
-    ['commitMessageCodec', 'E_MESSAGE_CODEC_REQUIRED'],
-  ])('refuses a null %s and does not replace it with the default', async (port, code) => {
-    const portCase = PORT_CASES.find((candidate) => candidate.port === port);
-    if (portCase === undefined) {
-      throw new Error(`no port case for ${port}`);
-    }
-    Reflect.apply(portCase.installer(resolvers), null, [() => portCase.valid]);
+  it.each(REQUIRED_PORT_CASES)('refuses a null $port and does not replace it with the default', async ({ code, valid, resolver, installer }) => {
+    Reflect.apply(installer(resolvers), null, [() => valid]);
 
-    await expect(Reflect.apply(portCase.resolver(resolvers), null, [null, TRUST_ENFORCE]))
+    await expect(Reflect.apply(resolver(resolvers), null, [null, TRUST_ENFORCE]))
       .rejects.toMatchObject({ code });
   });
 

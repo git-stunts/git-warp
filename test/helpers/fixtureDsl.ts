@@ -641,12 +641,10 @@ export async function runCrossProvider({ providers, run, assert }: {
   }
 
   // Enforce provider-to-provider equivalence before running per-provider assertions.
-  const [baseline, ...others] = outcomes;
-  if (baseline !== undefined) {
-    for (const current of others) {
-      assertSameOutcome(baseline, current);
-    }
-  }
+  outcomes.reduce((baseline, current) => {
+    assertSameOutcome(baseline, current);
+    return baseline;
+  });
 
   // All providers must produce same outcome
   for (const outcome of outcomes) {
