@@ -20,6 +20,7 @@ import BundleHandle from '../../../../../src/domain/storage/BundleHandle.ts';
 import type PatchType from '../../../../../src/domain/types/Patch.ts';
 import type { StrandDescriptor as StrandDescriptorType } from '../../../../../src/domain/services/strand/strandTypes.ts';
 import InMemoryBlobStorageAdapter from '../../../../helpers/InMemoryBlobStorageAdapter.ts';
+import ReferenceAdmissionPolicy from '../../../../../src/domain/services/ReferenceAdmissionPolicy.ts';
 import InMemoryAllocationFloorStore from '../../../../helpers/InMemoryAllocationFloorStore.ts';
 import MintId from '../../../../../src/domain/crdt/MintId.ts';
 import {
@@ -444,6 +445,7 @@ function createMockGraph() {
 
   return {
     _graphName: 'test-graph',
+    _referenceAdmission: ReferenceAdmissionPolicy.CURRENT,
     _persistence: {
       readRef: vi.fn(async (ref) => refs.get(ref) ?? null),
       updateRef: vi.fn(async (ref, oid) => { refs.set(ref, oid); }),

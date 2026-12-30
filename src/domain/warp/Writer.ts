@@ -31,6 +31,7 @@ import type AllocationFloorStorePort from '../../ports/AllocationFloorStorePort.
 import type DotRepairStorePort from '../../ports/DotRepairStorePort.ts';
 import SharedDotRemovalGuard from '../services/SharedDotRemovalGuard.ts';
 import type LoggerPort from '../../ports/LoggerPort.ts';
+import OwnedReferenceActivation from '../graph/reference/OwnedReferenceActivation.ts';
 import type AssetStoragePort from '../../ports/AssetStoragePort.ts';
 import type CommitMessageCodecPort from '../../ports/CommitMessageCodecPort.ts';
 import type { WarpState } from '../services/JoinReducer.ts';
@@ -77,6 +78,8 @@ interface WriterOptions {
   commitMessageCodec?: CommitMessageCodecPort;
   logger?: LoggerPort;
   assetStorage?: AssetStoragePort;
+  /** The owned-reference gate of the host (#1643); a closed gate when absent. */
+  referenceActivation?: OwnedReferenceActivation;
 }
 
 /**
@@ -96,6 +99,7 @@ export class Writer {
   private _commitMessageCodec: CommitMessageCodecPort;
   private _logger: LoggerPort;
   private _assetStorage: AssetStoragePort | null;
+  private readonly _referenceActivation: OwnedReferenceActivation;
   private _commitInProgress: boolean;
 
   constructor(opts: WriterOptions) {
@@ -114,6 +118,7 @@ export class Writer {
     this._commitMessageCodec = requireCommitMessageCodec(opts.commitMessageCodec);
     this._logger = opts.logger ?? nullLogger;
     this._assetStorage = opts.assetStorage ?? null;
+    this._referenceActivation = OwnedReferenceActivation.orClosed(opts.referenceActivation);
     this._commitInProgress = false;
   }
 
@@ -179,6 +184,7 @@ export class Writer {
       patchJournal: this._patchJournal,
       commitMessageCodec: this._commitMessageCodec,
       logger: this._logger,
+      referenceActivation: this._referenceActivation,
     };
     if (this._onCommitSuccess) { opts.onCommitSuccess = this._onCommitSuccess; }
     if (this._assetStorage) { opts.assetStorage = this._assetStorage; }
