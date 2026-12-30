@@ -1,5 +1,5 @@
 import ORSet from '../../crdt/ORSet.ts';
-import { LWWRegister } from '../../crdt/LWW.ts';
+import { type LWWRegister } from '../../crdt/LWW.ts';
 import VersionVector from '../../crdt/VersionVector.ts';
 import EdgeRecord from '../../graph/EdgeRecord.ts';
 import NodeRecord from '../../graph/NodeRecord.ts';
@@ -133,7 +133,7 @@ function propMapFromSnapshot(
 ): Map<string, LWWRegister<PropValue>> {
   const props = new Map<string, LWWRegister<PropValue>>();
   for (const [key, register] of snapshot) {
-    props.set(key, new LWWRegister(register.eventId, propValueFromSnapshot(register.value), register.cleared));
+    props.set(key, register.withValue(propValueFromSnapshot(register.value)));
   }
   return props;
 }

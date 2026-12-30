@@ -8,6 +8,7 @@ import BtrSigningBytes from '../../domain/services/provenance/BtrSigningBytes.ts
 import MessageCodecError from '../../domain/errors/MessageCodecError.ts';
 import VersionVector from '../../domain/crdt/VersionVector.ts';
 import type { Dot } from '../../domain/crdt/Dot.ts';
+import type { EventId } from '../../domain/utils/EventId.ts';
 import defaultCborCodec from '../codecs/CborCodec.ts';
 import type Patch from '../../domain/types/Patch.ts';
 import type { PatchOp } from '../../domain/types/ops/unions.ts';
@@ -19,6 +20,7 @@ import type {
   BtrWireDot,
   BtrWireEntityAdmissionBoundary,
   BtrWireEntityAdmissionOrigin,
+  BtrWireEvent,
   BtrWireOperation,
   BtrWireProvenanceEntry,
 } from './BtrWireProvenanceEntry.ts';
@@ -136,6 +138,13 @@ function toBtrCanonicalDot(dot: Dot): BtrWireDot {
   };
 }
 
+/** The previous-version link of a property set (#1334), which the record signs. A missing link adds no field and no bytes. */
+function toBtrPreviousEvents(previous: readonly EventId[] | undefined): { readonly previous?: readonly BtrWireEvent[] } {
+  return previous === undefined
+    ? {}
+    : { previous: previous.map(({ lamport, writerId, patchSha, opIndex }) => ({ lamport, writerId, patchSha, opIndex })) };
+}
+
 function toBtrCanonicalOperation(op: PatchOp): BtrWireOperation {
   switch (op.type) {
     case 'NodeAdd':
@@ -172,6 +181,7 @@ function toBtrCanonicalOperation(op: PatchOp): BtrWireOperation {
         node: op.node,
         key: op.key,
         value: op.value,
+        ...toBtrPreviousEvents(op.previous),
       };
     case 'NodePropSet':
       return {
@@ -179,6 +189,7 @@ function toBtrCanonicalOperation(op: PatchOp): BtrWireOperation {
         node: op.node,
         key: op.key,
         value: op.value,
+        ...toBtrPreviousEvents(op.previous),
       };
     case 'EdgePropSet':
       return {
@@ -188,6 +199,7 @@ function toBtrCanonicalOperation(op: PatchOp): BtrWireOperation {
         label: op.label,
         key: op.key,
         value: op.value,
+        ...toBtrPreviousEvents(op.previous),
       };
     case 'PropertyClear':
       return {

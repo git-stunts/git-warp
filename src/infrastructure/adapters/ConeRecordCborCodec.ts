@@ -34,8 +34,17 @@ import SelectionDirectoryBucket from '../../domain/retained/SelectionDirectoryBu
 import EdgePostingBranch from '../../domain/retained/EdgePostingBranch.ts';
 import EdgePostingBucket from '../../domain/retained/EdgePostingBucket.ts';
 
-const EVENT_WIRE = z.tuple([z.number(), z.string(), z.string(), z.number()]).nullable();
+const LINK_EVENT_WIRE = z.tuple([z.number(), z.string(), z.string(), z.number()]);
+const EVENT_WIRE = LINK_EVENT_WIRE.nullable();
+/**
+ * One property register: `[key, event]` is a cleared register, and
+ * `[key, event, value]` is a set register. A set register that keeps the
+ * previous-version link of its write (#1334) adds the link as a fourth entry:
+ * the events of the versions that the write's basis held, in event order. An empty
+ * link is a first write. A register without the fourth entry recorded no link.
+ */
 const PROP_WIRE = z.union([
+  z.tuple([z.string(), EVENT_WIRE, z.unknown(), z.array(LINK_EVENT_WIRE)]),
   z.tuple([z.string(), EVENT_WIRE, z.unknown()]),
   z.tuple([z.string(), EVENT_WIRE]),
 ]);
@@ -77,7 +86,9 @@ type EventWire = z.infer<typeof EVENT_WIRE>;
 type OriginWire = z.infer<typeof ORIGIN_WIRE>;
 type AdmissionIndexRecord = ConeAdmissionTally | ConeAdmissionRecord | ConeUnprovenAdmissionRecord;
 type PropsWire = z.infer<typeof PROPS_WIRE>;
-type PropsEncoded = Array<[string, EventWire, PropValue] | [string, EventWire]>;
+type LinkEventWire = z.infer<typeof LINK_EVENT_WIRE>;
+type RegisterEncoded = [string, EventWire, PropValue, LinkEventWire[]] | [string, EventWire, PropValue] | [string, EventWire];
+type PropsEncoded = RegisterEncoded[];
 
 /**
  * CBOR codec for cone records. Encoding is deterministic: sets, registers
@@ -296,21 +307,37 @@ function decodeAdmissionProps(wire: ReadonlyArray<readonly [string, unknown]>): 
   return Object.fromEntries(properties);
 }
 
+function encodeLinkEvent(event: EventId): LinkEventWire {
+  return [event.lamport, event.writerId, event.patchSha, event.opIndex];
+}
+
+function decodeLinkEvent(wire: LinkEventWire): EventId {
+  return new EventId(wire[0], wire[1], wire[2], wire[3]);
+}
+
 function encodeEvent(event: EventId | null): EventWire {
-  return event === null ? null : [event.lamport, event.writerId, event.patchSha, event.opIndex];
+  return event === null ? null : encodeLinkEvent(event);
 }
 
 function decodeEvent(wire: EventWire): EventId | null {
-  return wire === null ? null : new EventId(wire[0], wire[1], wire[2], wire[3]);
+  return wire === null ? null : decodeLinkEvent(wire);
 }
 
 function encodeProps(props: ReadonlyMap<string, LWWRegister<PropValue>>): PropsEncoded {
   return [...props].sort(([left], [right]) => compareStrings(left, right))
-    .map(([key, register]): [string, EventWire, PropValue] | [string, EventWire] => (
-      register.cleared
-        ? [key, encodeRegisterEvent(register)]
-        : [key, encodeRegisterEvent(register), register.value]
-    ));
+    .map(([key, register]) => encodeRegister(key, register));
+}
+
+/** A register without a previous-version link is written as it was before the link existed (#1334). */
+function encodeRegister(key: string, register: LWWRegister<PropValue>): RegisterEncoded {
+  const event = encodeRegisterEvent(register);
+  if (register.cleared) {
+    return [key, event];
+  }
+  const { previous } = register;
+  return previous === undefined
+    ? [key, event, register.value]
+    : [key, event, register.value, previous.map(encodeLinkEvent)];
 }
 
 function encodeRegisterEvent(register: LWWRegister<PropValue>): EventWire {
@@ -320,22 +347,24 @@ function encodeRegisterEvent(register: LWWRegister<PropValue>): EventWire {
 function decodeProps(wire: PropsWire): Map<string, LWWRegister<PropValue>> {
   const props = new Map<string, LWWRegister<PropValue>>();
   for (const entry of wire) {
-    const [key, eventWire] = entry;
-    const event = decodeEvent(eventWire);
-    if (event === null) {
-      throw corrupt('has a property register without an event');
-    }
-    if (entry.length === 2) {
-      props.set(key, LWWRegister.clear<PropValue>(event));
-      continue;
-    }
-    const value = entry[2];
-    if (!isPropValue(value)) {
-      throw corrupt('has a property register with an unsupported value');
-    }
-    props.set(key, new LWWRegister<PropValue>(event, value));
+    props.set(entry[0], decodeRegister(entry));
   }
   return props;
+}
+
+function decodeRegister(entry: PropsWire[number]): LWWRegister<PropValue> {
+  const event = decodeEvent(entry[1]);
+  if (event === null) {
+    throw corrupt('has a property register without an event');
+  }
+  if (entry.length === 2) {
+    return LWWRegister.clear<PropValue>(event);
+  }
+  const value = entry[2];
+  if (!isPropValue(value)) {
+    throw corrupt('has a property register with an unsupported value');
+  }
+  return LWWRegister.set<PropValue>(event, value, entry.length === 4 ? entry[3].map(decodeLinkEvent) : undefined);
 }
 
 function sorted(values: Iterable<string>): string[] {

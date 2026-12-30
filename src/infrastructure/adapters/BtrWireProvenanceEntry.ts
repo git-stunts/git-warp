@@ -9,6 +9,14 @@ type BtrWireDot = {
   readonly counter: number;
 };
 
+/** One event of a previous-version link (#1334). */
+type BtrWireEvent = {
+  readonly lamport: number;
+  readonly writerId: string;
+  readonly patchSha: string;
+  readonly opIndex: number;
+};
+
 type BtrWireOperation =
   | {
     readonly type: 'NodeAdd';
@@ -39,12 +47,14 @@ type BtrWireOperation =
     readonly node: string;
     readonly key: string;
     readonly value: unknown;
+    readonly previous?: readonly BtrWireEvent[];
   }
   | {
     readonly type: 'NodePropSet';
     readonly node: string;
     readonly key: string;
     readonly value: unknown;
+    readonly previous?: readonly BtrWireEvent[];
   }
   | {
     readonly type: 'EdgePropSet';
@@ -53,6 +63,7 @@ type BtrWireOperation =
     readonly label: string;
     readonly key: string;
     readonly value: unknown;
+    readonly previous?: readonly BtrWireEvent[];
   }
   | {
     readonly type: 'PropertyClear';
@@ -114,6 +125,7 @@ export type {
   BtrWireDot,
   BtrWireEntityAdmissionBoundary,
   BtrWireEntityAdmissionOrigin,
+  BtrWireEvent,
   BtrWireOperation,
   BtrWireProvenanceEntry,
 };

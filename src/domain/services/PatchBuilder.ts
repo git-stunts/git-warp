@@ -223,7 +223,8 @@ export class PatchBuilder {
     if (!(origin instanceof EntityAdmissionOrigin)) {
       throw new PatchError('Retained entity requires an admission origin', { code: 'E_PATCH_ENTITY_ADMISSION_ORIGIN' });
     }
-    const scope = { added: this._nodesAdded, state: this._getSnapshotState() };
+    const basis = this._removalBasis instanceof ConeWriteBasis ? this._removalBasis : null;
+    const scope = { added: this._nodesAdded, state: this._getSnapshotState(), basis };
     const payload = planEntityCapturePayload(nodeId, properties, scope);
     const operationIndex = this._ops.length;
     this.addNode(nodeId);

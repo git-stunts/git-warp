@@ -65,6 +65,33 @@ Historical evidence is permanent: migration may change derived or strand represe
 
 Modern `EventId` validation is unchanged: positive integer Lamport, non-empty writer identifier, lowercase hexadecimal patch identity of the admitted length, and non-negative integer operation index. Register join continues to compare Lamport, writer, patch identity and operation index in that order.
 
+## Previous-version links on property sets
+
+A property set can record the events of the versions that its captured basis held ([#1334](https://github.com/git-stunts/git-warp/issues/1334)). The link is the optional field `previous` on `PropSet`, `NodePropSet` and `EdgePropSet`. Its value is always an array of `EventId`s in event order, with each event once.
+
+| `previous` | Meaning |
+| --- | --- |
+| Absent | The write recorded no link. An old patch has no field. Find the earlier versions by replay. |
+| `[]` | A first write: the writer's basis held no version of the register. |
+| One event | The writer's basis held that version. |
+| Two or more events | The writer's basis held concurrent versions. |
+
+An absent link is never a first write, and it is never proof that two writes are concurrent. A reader that needs the earlier versions of a write without a link must replay the patches.
+
+A link is not proof that the write superseded a version that it names. The observed frontier of the patch decides that. A property set that reads nothing first records the frontier that its Warp saw when it began to write, and its captured basis can be newer. The write then names a version that it also races, and both values stay visible.
+
+A Warp write records the link when it lowers a property set. The link names the versions that the captured cone basis holds for the register: the register of the record (also when it is a clear, or when its node was removed) and each concurrent version whose event the record keeps, also when the record evicted its value. The link does not name an earlier set of the same key in the same patch, because that event has no patch identity until the patch is committed. Two sets of one key in one patch therefore both name the versions of the basis, and no link leads to the first of the two. A write that captures no cone basis for the register records no link. The payload of an entity with an allocated subject is such a write: an allocated subject is a string that an earlier import can already have used, and the write does not read it. A property clear has no link, so a reader that reaches a clear must replay.
+
+On the patch wire, an operation without a link has no `previous` field and its bytes do not change. Each event of a link is a record of `lamport`, `writerId`, `patchSha` and `opIndex`. The patch reader refuses a `previous` value that is not an array of such records. A reader from before this change ignores the field. A peer from before this change also drops the field when it serves the patch over HTTP sync, so the receiver sees a missing link and not a wrong one. Git transport keeps the patch bytes.
+
+`LWWRegister.previous` keeps the link of the write that the register holds, and the cone fold keeps it in the cone record. A stored register is `[key, event]` when it is a clear and `[key, event, value]` when it is a set without a link. A set with a link adds the link as a fourth entry: an array of `[lamport, writerId, patchSha, opIndex]` tuples. A checkpoint does not store the link, so a register that a checkpoint restores has none. A join can then meet two forms of one event. The form with the link wins. If two different links meet for one event, the join compares them event by event in event order and keeps the greater one; a longer link wins over a shorter one that it starts with. This order has no causal meaning. It makes the join independent of argument order.
+
+A link names at most 4,096 events, the limit of writer chains in a graph. Concurrent versions of one register come from different chains. The patch reader and the sync ingress refuse a longer link with `E_PATCH_MALFORMED`. A graph that synced past its writer limit can hold more versions; a write there records no link.
+
+A boundary transition record holds the link of each property set and signs it. An operation without a link has the same signed bytes as before.
+
+`TickReceipt` reports the link in the optional field `previous` of the entry of each applied property set, with the same absent-or-empty distinction. An entry of an operation that was not applied has no link, because the register keeps another write. The operations digest of an audit receipt covers the receipt entries, so it also covers a reported link.
+
 ## Historical checkpoint compatibility
 
 Supported unversioned and `full-v5` checkpoints may omit property event metadata, carry null metadata, or retain only an edge's numeric Lamport. The named checkpoint reader constructs a frozen `LegacyEventId` with the recorded non-negative integer Lamport, or zero when historical metadata is absent. Its writer remains empty, patch identity remains `0000`, and operation index remains zero, preserving the existing historical ordering without inventing a writer or timestamp.

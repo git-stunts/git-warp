@@ -1,6 +1,7 @@
 import { compareEventIds, EventId } from '../utils/EventId.ts';
 import LegacyEventId from '../utils/LegacyEventId.ts';
 import CrdtError from '../errors/CrdtError.ts';
+import { comparePreviousEvents, optionalPreviousEvents } from '../utils/previousEvents.ts';
 
 /**
  * @fileoverview LWW Register - Last-Write-Wins with Total Ordering
@@ -37,14 +38,11 @@ import CrdtError from '../errors/CrdtError.ts';
  * ## Deterministic Tie-Break Behavior
  *
  * When EventIds are exactly equal (same lamport, writerId, patchSha, opIndex),
- * the lwwMax function returns the first argument. This is deterministic because:
- *
- * - Equal EventIds mean the same operation from the same patch
- * - The values must be identical (same operation)
- * - Returning first argument is an arbitrary but consistent choice
- *
- * In practice, equal EventIds should only occur when merging a register with
- * itself (idempotence).
+ * both registers hold the same operation of the same patch, so their values are
+ * identical. Their previous-version links (#1334) can differ: a checkpoint or a
+ * peer that does not know the link drops it. The register with a link then
+ * wins, and `comparePreviousEvents` orders two different links. When the links
+ * are equal too, lwwMax returns the first argument.
  *
  * ## Why Lamport First?
  *
@@ -77,6 +75,21 @@ export class LWWRegister<T> {
   readonly eventId: EventId | LegacyEventId;
   readonly value: T;
   readonly cleared: boolean;
+  /**
+   * The previous-version link of the write (#1334). Only `set` and `withValue`
+   * give it a value, on a register that they construct and have not returned yet.
+   */
+  #previous: readonly EventId[] | undefined = undefined;
+
+  /**
+   * The events of the versions that the basis of this write held (#1334). An empty
+   * array is a first write. `undefined` is a write that recorded no link (an
+   * old patch, a clear, or a register that a checkpoint restored): the earlier
+   * versions are then found by replay, and the absence proves nothing.
+   */
+  get previous(): readonly EventId[] | undefined {
+    return this.#previous;
+  }
 
   /**
    * Creates an LWW register.
@@ -92,10 +105,20 @@ export class LWWRegister<T> {
   }
 
   /**
-   * Creates an LWW register with the given EventId and value.
+   * Creates an LWW register with the given EventId and value. `previous` is
+   * the previous-version link of the write; omit it for a write without one.
    */
-  static set<V>(eventId: EventId | LegacyEventId, value: V): LWWRegister<V> {
-    return new LWWRegister(eventId, value, false);
+  static set<V>(eventId: EventId | LegacyEventId, value: V, previous?: readonly EventId[]): LWWRegister<V> {
+    const register = new LWWRegister(eventId, value, false);
+    register.#previous = optionalPreviousEvents(previous);
+    return register;
+  }
+
+  /** This register with another value: the same event, cleared mark and previous-version link. */
+  withValue<V>(value: V): LWWRegister<V> {
+    const register = new LWWRegister(this.eventId, value, this.cleared);
+    register.#previous = this.#previous;
+    return register;
   }
 
   /**
@@ -109,8 +132,8 @@ export class LWWRegister<T> {
    * Returns the LWW register with the greater EventId.
    * This is the join operation for LWW registers.
    *
-   * On exactly equal EventIds (cmp === 0), returns the first argument `a`.
-   * This is arbitrary but deterministic - all replicas make the same choice.
+   * On exactly equal EventIds the greater previous-version link wins, so the
+   * linked form of an event wins over the form without a link in either order.
    *
    * @returns Register with greater EventId, or null if both null/undefined
    */
@@ -129,9 +152,9 @@ export class LWWRegister<T> {
     }
 
     // Compare EventIds - return the one with greater EventId
-    // On equal EventIds, return first argument (deterministic)
     const cmp = compareEventIds(resolvedA.eventId, resolvedB.eventId);
-    return cmp >= 0 ? resolvedA : resolvedB;
+    const order = cmp === 0 ? comparePreviousEvents(resolvedA.previous, resolvedB.previous) : cmp;
+    return order >= 0 ? resolvedA : resolvedB;
   }
 
   /**

@@ -8,9 +8,12 @@ import GraphOrdinal from '../../../src/domain/retained/GraphOrdinal.ts';
 import SelectionDirectoryEntry from '../../../src/domain/retained/SelectionDirectoryEntry.ts';
 import SelectionDirectoryBucket from '../../../src/domain/retained/SelectionDirectoryBucket.ts';
 import SelectionDirectoryBranch from '../../../src/domain/retained/SelectionDirectoryBranch.ts';
+import InMemoryConeRecordStore from '../../helpers/InMemoryConeRecordStore.ts';
 import { chunkOf, directoryRoots, referenceDirectoryWrites } from '../../helpers/selectionDirectoryFixtures.ts';
 import type OrdinalChunk from '../../../src/domain/retained/OrdinalChunk.ts';
 import SelectionIndex from '../../../src/domain/retained/SelectionIndex.ts';
+import ConeReader from '../../../src/domain/services/cone/ConeReader.ts';
+import ConeWriteBasis from '../../../src/domain/services/cone/ConeWriteBasis.ts';
 import ConeNodeRecord from '../../../src/domain/services/cone/ConeNodeRecord.ts';
 import EdgeAdd from '../../../src/domain/types/ops/EdgeAdd.ts';
 import NodeAdd from '../../../src/domain/types/ops/NodeAdd.ts';
@@ -21,6 +24,7 @@ import HubHistory, { EXISTING_WRITER_WRITES, hubWriter } from '../../performance
 import itemAt from '../../performance/selection-cost/ListItem.ts';
 import MarginsHistory from '../../performance/selection-cost/MarginsHistory.ts';
 import PatchMint from '../../performance/selection-cost/PatchMint.ts';
+import withPreviousVersionLinks from '../../performance/selection-cost/PreviousVersionLinks.ts';
 import SeededPicker from '../../performance/selection-cost/SeededPicker.ts';
 import { costCategory, measureWorkload } from '../../performance/selection-cost/SelectionCostRunner.ts';
 import SelectionWorkload from '../../performance/selection-cost/SelectionWorkload.ts';
@@ -246,6 +250,34 @@ describe('selection cost workloads (#816 ledger)', () => {
     expect(() => picker.pick([])).toThrow(/No item at 0 of 0/);
     expect(itemAt(['x'], 0)).toBe('x');
     expect(() => itemAt(['x'], 1)).toThrow(RangeError);
+  });
+
+  it('counts the previous-version links of property writes, as a Warp write records them (#1334)', async () => {
+    const reader = new ConeReader(new InMemoryConeRecordStore());
+    const mint = new PatchMint();
+    const added = mint.patch('w1', [new NodeAdd('x', mint.dot('w1'))]);
+    expect(await withPreviousVersionLinks(added, reader)).toBe(added);
+    const first = mint.patch('w1', [new NodePropSet('x', 'k', 0)]);
+    const linked = await withPreviousVersionLinks(first, reader);
+    expect(linked.sha).toBe(first.sha);
+    expect(linked.patch.ops[0]).toMatchObject({ value: 0, previous: [] });
+
+    const rewrite = new SelectionWorkload({
+      name: 'rewrite', role: 'representative', window: 1,
+      patches: () => {
+        const minted = new PatchMint();
+        return [minted.patch('a', [new NodeAdd('x', minted.dot('a'))]), ...[1, 2].map((value) => minted.patch('a', [new NodePropSet('x', 'k', value)]))];
+      },
+    });
+    const withLink = await measureWorkload(rewrite, still);
+    const unlinked = vi.spyOn(ConeWriteBasis.prototype, 'nodePropertyPrevious').mockReturnValue(undefined);
+    try {
+      const withoutLink = await measureWorkload(rewrite, still);
+      expect(unlinked).toHaveBeenCalled();
+      expect(withLink.total - withoutLink.total).toBeGreaterThan('0'.repeat(40).length);
+    } finally {
+      unlinked.mockRestore();
+    }
   });
 
   it('measures only the last window of writes, the same bytes on every run', async () => {
