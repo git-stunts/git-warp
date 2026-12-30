@@ -133,9 +133,9 @@ function edgeIndexes(edgeKey: string): readonly SelectionIndex[] {
 function livenessChange(stored: ConeRecordSnapshot, empty: OrdinalBitmapBlock, pages: readonly ConeDotPage[]): ConeSelectionBlockChange {
   const before = stored.selectionBlock(LIVENESS_INDEX, empty.chunk, empty.block);
   if (before === null && !pages.some((page) => page.hasOwnedDot())) {
-    return { empty, before, after: null, mark: 'unproven' };
+    return { empty, before, after: null, proof: 'none' };
   }
-  return { empty, before, after: pages.reduce((block, page) => block.withPage(page), before ?? empty), mark: 'unproven' };
+  return { empty, before, after: pages.reduce((block, page) => block.withPage(page), before ?? empty), proof: 'none' };
 }
 
 /**
@@ -161,5 +161,5 @@ function membershipChange(stored: ConeRecordSnapshot, { empty, added, replaced }
     });
   }
   const kept = replaced.reduce((block, ordinal) => block.withoutOrdinal(ordinal), before ?? empty);
-  return { empty, before, after: added.reduce((block, ordinal) => block.withOrdinal(ordinal), kept), mark: 'unproven' };
+  return { empty, before, after: added.reduce((block, ordinal) => block.withOrdinal(ordinal), kept), proof: 'none' };
 }
