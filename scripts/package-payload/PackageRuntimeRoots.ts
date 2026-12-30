@@ -12,7 +12,6 @@ const MANIFEST = z.object({
   bin: z.record(z.string(), z.union([JAVASCRIPT, z.literal('./bin/git-warp')])),
 });
 const CLI_IMPLEMENTATION = 'dist/bin/git-warp.js';
-const LEGACY_COMMAND = 'dist/scripts/upgrade-v16-to-v17.js';
 
 /** Reads runtime exports and bins; the source-capable launcher delegates to compiled CLI output. */
 export default function packageRuntimeRoots(directory: string): string[] {
@@ -21,5 +20,5 @@ export default function packageRuntimeRoots(directory: string): string[] {
     typeof entry === 'string' ? [] : [entry.import, entry.default]);
   const commands = Object.values(manifest.bin).map((path) =>
     path === './bin/git-warp' ? CLI_IMPLEMENTATION : path);
-  return [...new Set([...exports, ...commands, CLI_IMPLEMENTATION, LEGACY_COMMAND])];
+  return [...new Set([...exports, ...commands, CLI_IMPLEMENTATION])];
 }

@@ -56,7 +56,7 @@ It lets you:
 
 The Runtime, Lane, Intent, Observer, Observation, Reading and Receipt grammar remains. Stage attachment bytes through a Lane, publish supported ordered intents, then observe metadata and open cancellable streams. Byte assets do not establish recursive graph ownership or a new indexed storage format.
 
-Upgrade all readers and writers together. Node removals now retain a node-wide LWW clear independently of surviving concurrent membership; old clients are not fenced and can interpret identical history differently. Preserve old receipts and hashes with their original interpreter, and rebuild derived checkpoints from patches. See [v20 upgrade guidance](docs/migrations/v19/README.md#upgrade-v19-to-v20). Authoritative Git history is unchanged by this interpretation upgrade.
+Upgrade all readers and writers together. Node removals now retain a node-wide LWW clear independently of surviving concurrent membership; old clients are not fenced and can interpret identical history differently. Preserve old receipts and hashes with their original interpreter, and rebuild derived checkpoints from patches. See [v20 upgrade guidance](https://github.com/git-stunts/git-warp/blob/v20.0.0/docs/migrations/v19/README.md#upgrade-v19-to-v20). Authoritative Git history is unchanged by this interpretation upgrade.
 
 An omitted `checkpointPolicy` still defaults to `{ every: 64 }`; `null` opts out. The Entity surface and its inventory remain an **unofficial, unstable** preview. New inline binary properties and atomic writes have explicit refusal budgets; attachments use the streaming asset path instead of oversized inline values.
 
@@ -119,16 +119,16 @@ Its default context is the checkout root, filtered only by `.dockerignore`. Set 
 Application code enters through one production composition root. Wesley-generated domain modules provide the validated intents and observers for an application.
 
 > [!IMPORTANT]
-> A repository with retained v18 state must be migrated before any v19 process opens it. Stop every v18 writer, back up the repository, install v19 without starting the application, and run the confirmed migration:
+> A repository with retained v18 state must be migrated before a newer version opens it. This package does not have that tool. Stop every v18 writer, back up the repository, and run the tool of the published `v20.0.0` package:
 >
 > <!-- v18-to-v19-cli: example promote literal -->
 > ```bash
-> npm exec --package=@git-stunts/git-warp@19.1.0 -- git-warp-v18-to-v19 \
+> npm exec --package=@git-stunts/git-warp@20.0.0 -- git-warp-v18-to-v19 \
 >   --repo /path/to/repository \
 >   --graph <graph-name>
 > ```
 >
-> The command discovers graph namespaces, previews capacity and mutations, and asks for confirmation before completing its scratch proof and guarded promotion in one pass. Use `--dry-run` only for a disposable rehearsal; a later migration must repeat that work. v19 fails closed with `E_SUBSTRATE_MIGRATION_REQUIRED` until promotion succeeds. Keep the additive recovery refs until application reads, writes, and backups are independently verified. See the [complete v19 migration guide](docs/migrations/v19/).
+> The command discovers graph namespaces, previews capacity and mutations, and asks for confirmation before completing its scratch proof and guarded promotion in one pass. Use `--dry-run` only for a disposable rehearsal; a later migration must repeat that work. The runtime fails closed with `E_SUBSTRATE_MIGRATION_REQUIRED` until promotion succeeds. Then migrate the graph to v21. Keep the additive recovery refs until application reads, writes, and backups are independently verified. A repository of v16 or v17 takes the same path. See [Start from an older version](docs/migrations/v21/README.md#start-from-an-older-version).
 
 ```typescript
 import { GitStorage, RetainedWriteReceipt, Runtime, Warp, WarpAddress } from '@git-stunts/git-warp';

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { openMemoryWarpCore } from '../../helpers/MemoryRuntimeHost.ts';
-import type WarpCore from '../../../src/domain/WarpCore.ts';
+import type WarpCore from '../../../scripts/v18-to-v19/engine/WarpCore.ts';
 import InMemoryGraphAdapter from '../../../test/helpers/InMemoryGraphAdapter.ts';
 import { EFFECT_NODE_PREFIX } from '../../../src/domain/services/KeyCodec.ts';
 

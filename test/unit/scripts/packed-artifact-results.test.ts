@@ -15,7 +15,6 @@ describe('packed-artifact result command', () => {
       writeFile(join(directory, 'observe.json'), '{"readings":[{"value":"admin","reducerVersion":"observed-remove/node-lww-clear"}],"receipt":{"reducerVersion":"observed-remove/node-lww-clear"}}'),
       writeFile(join(directory, 'doctor-before.json'), '{"findings":[{"id":"hooks-installed","code":"HOOKS_MISSING","status":"warn"}]}'),
       writeFile(join(directory, 'doctor-after.json'), '{"findings":[{"id":"hooks-installed","code":"HOOKS_OK","status":"ok"}]}'),
-      writeFile(join(directory, 'upgrade.json'), '{"dryRun":true,"graphs":[{"graphName":"events","checkpoint":{"status":"already-current"}}]}'),
     ]);
     process.argv = [process.execPath, 'CheckPackedArtifact.ts', 'results', directory];
     process.exitCode = 0;

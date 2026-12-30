@@ -133,7 +133,7 @@ describe('SubstrateVersionGate', () => {
     expect(error).toBeInstanceOf(WarpError);
     if (error instanceof WarpError) {
       expect(error.code).toBe('E_SUBSTRATE_MIGRATION_REQUIRED');
-      expect(error.message).toContain('git-warp-v18-to-v19');
+      expect(error.message).toContain('npm exec --package=@git-stunts/git-warp@20.0.0 -- git-warp-v18-to-v19');
     }
     expect(history.refs.has(MARKER_REF)).toBe(false);
     expect(history.writes).toBe(0);

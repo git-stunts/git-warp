@@ -24,7 +24,7 @@ import { gitOk, MigrationTestDirectories } from './migrationTestEnvironment.ts';
 /** Every current document that repeats the v18-to-v19 command, with the blocks it must carry. */
 const GUIDANCE = Object.freeze({
   'README.md': ['example promote literal'],
-  'docs/migrations/v19/README.md': [
+  'docs/migrations/v19/public-api.md': [
     'note graph-names', 'example dry-run literal', 'example promote literal', 'note yes-promotes',
     'note published-package', 'help',
     ...[...V18_MIGRATION_CLI_OUTCOMES.keys()].flatMap(

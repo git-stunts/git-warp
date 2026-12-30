@@ -89,7 +89,7 @@ The server advertises only the generated v19 capability catalog. Observation bat
 ## Where next
 
 - [v19 API guide](api/README.md)
-- [v19 migration guide](../migrations/v19/README.md)
+- [v19 migration guide](../migrations/v19/public-api.md)
 - [Troubleshooting](troubleshooting.md)
 
 ## Bounded failure diagnostics

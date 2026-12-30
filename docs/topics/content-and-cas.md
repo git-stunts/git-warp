@@ -186,6 +186,6 @@ The right recovery depends on the failure. In general: restore or configure the 
 
 - [Git substrate](git-substrate.md)
 - [Structural attachment ownership](structural-attachments.md)
-- [Attachment API migration](../migrations/v19/README.md#attachment-api-restoration-v20)
+- [Attachment API migration](../migrations/v19/public-api.md#attachment-api-restoration-v20)
 - [Operations](../operations/)
 - [Troubleshooting](troubleshooting.md)

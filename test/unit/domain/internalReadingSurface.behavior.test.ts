@@ -1,8 +1,8 @@
 import { collectNodeContent } from '../../helpers/CollectAttachmentTestBytes.ts';
 import { TextDecoder } from 'node:util';
 import { describe, expect, it } from 'vitest';
-import WarpApp from '../../../src/domain/WarpApp.ts';
-import WarpCore from '../../../src/domain/WarpCore.ts';
+import WarpApp from '../../../scripts/v18-to-v19/engine/WarpApp.ts';
+import WarpCore from '../../../scripts/v18-to-v19/engine/WarpCore.ts';
 import {
   openMemoryWarpApp,
   openMemoryWarpCore,

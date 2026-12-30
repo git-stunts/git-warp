@@ -4,8 +4,6 @@ import { mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import packageJson from '../../../package.json' with { type: 'json' };
-import publishTsconfig from '../../../tsconfig.publish.json' with { type: 'json' };
 import InMemoryGraphAdapter from '../../../test/helpers/InMemoryGraphAdapter.ts';
 import MemoryRuntimeStorageAdapter from '../../helpers/MemoryRuntimeStorageAdapter.ts';
 import ManualClock from '../../helpers/ManualClock.ts';
@@ -149,14 +147,5 @@ describe('v16 to v17 top-level upgrade utility', () => {
   it('formats an empty repo without implying an error', () => {
     expect(formatHumanResult({ dryRun: true, graphCount: 0, graphs: [] }))
       .toBe('No WARP graphs found in this repository.');
-  });
-
-  it('wires npm run upgrade through the top-level operator script', () => {
-    expect(packageJson.scripts.upgrade).toBe('node dist/scripts/upgrade-v16-to-v17.js');
-    expect(publishTsconfig.include).toContain('scripts/upgrade-v16-to-v17.ts');
-    expect(packageJson.files).toContain('dist/scripts/upgrade-v16-to-v17.js');
-    // The operator command is executable implementation; no public declaration
-    // imports it, so the package publishes its JavaScript only.
-    expect(packageJson.files).not.toContain('dist/scripts/upgrade-v16-to-v17.d.ts');
   });
 });

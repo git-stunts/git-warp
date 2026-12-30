@@ -1,7 +1,7 @@
 import { collectNodeContent, collectEdgeContent } from '../../helpers/CollectAttachmentTestBytes.ts';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import WarpApp from '../../../src/domain/WarpApp.ts';
-import WarpCore from '../../../src/domain/WarpCore.ts';
+import WarpApp from '../../../scripts/v18-to-v19/engine/WarpApp.ts';
+import WarpCore from '../../../scripts/v18-to-v19/engine/WarpCore.ts';
 
 // ── Mock runtime + core ───────────────────────────────────────────────────────
 

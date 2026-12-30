@@ -29,7 +29,6 @@ const COPY_AND_SNAPSHOT_MARGIN_MS = 60_000;
  * project `testTimeout` (60 s).
  */
 const ISOLATED_BUILD_TIMEOUT_MS = 2 * COMMAND_TIMEOUT_MS + COPY_AND_SNAPSHOT_MARGIN_MS;
-const V18_TO_V19_PREFIX = 'dist/scripts/v18-to-v19/';
 const V20_TO_V21_PREFIX = 'dist/scripts/v20-to-v21/';
 
 /** The package entry points whose declarations PublicSurfaceScanner reads first from the shared dist/. */
@@ -184,19 +183,9 @@ function isTopLevelJavaScript(relativePath: string): boolean {
   return !relativePath.includes('/') && relativePath.endsWith('.js');
 }
 
-/**
- * Admits the packed migration modules: top-level JavaScript in v20-to-v21, and
- * top-level JavaScript plus the adapters subtree in v18-to-v19.
- */
+/** Admits the packed migration modules: top-level JavaScript in v20-to-v21. */
 function isSupportedMigrationArtifact(path: string): boolean {
-  if (path.startsWith(V20_TO_V21_PREFIX)) {
-    return isTopLevelJavaScript(path.slice(V20_TO_V21_PREFIX.length));
-  }
-  if (!path.startsWith(V18_TO_V19_PREFIX)) {
-    return false;
-  }
-  const relativePath = path.slice(V18_TO_V19_PREFIX.length);
-  return relativePath.startsWith('adapters/') || isTopLevelJavaScript(relativePath);
+  return path.startsWith(V20_TO_V21_PREFIX) && isTopLevelJavaScript(path.slice(V20_TO_V21_PREFIX.length));
 }
 
 /**
@@ -360,10 +349,8 @@ describe('release artifact command evidence', () => {
     ['dist/scripts/v20-to-v21/nested/migrate.js', false],
     ['dist/scripts/v20-to-v21/migrate.d.ts', false],
     ['dist/scripts/v20-to-v21/adapters/X.js', false],
-    ['dist/scripts/v18-to-v19/adapters/GitAdapter.js', true],
-    ['dist/scripts/v18-to-v19/migrate.js', true],
-    ['dist/scripts/v18-to-v19/performance/Run.js', false],
-    ['dist/scripts/v18-to-v19/x/adapters/Y.js', false],
+    ['dist/scripts/v18-to-v19/adapters/GitAdapter.js', false],
+    ['dist/scripts/v18-to-v19/migrate.js', false],
     ['dist/scripts/other/migrate.js', false],
   ])('admits %s as a packed migration module: %s', (path, admitted) => {
     expect(isSupportedMigrationArtifact(path)).toBe(admitted);
@@ -452,9 +439,7 @@ describe('isolated release build (#1081)', () => {
       (entry) =>
         entry.startsWith('dist/scripts/') &&
         !isSupportedMigrationArtifact(entry) &&
-        !entry.startsWith('dist/scripts/migrations/v17.0.0/') &&
-        entry !== 'dist/scripts/formatFailure.js' &&
-        entry !== 'dist/scripts/upgrade-v16-to-v17.js'
+        entry !== 'dist/scripts/removed-migration-command.js'
     );
     const implementationNonJavaScript = entryPaths.filter(
       (entry) =>
@@ -464,10 +449,7 @@ describe('isolated release build (#1081)', () => {
 
     expect(run.hasEntry('dist/index.js')).toBe(true);
     expect(run.hasEntry('dist/index.d.ts')).toBe(true);
-    expect(run.hasEntry('dist/scripts/upgrade-v16-to-v17.js')).toBe(true);
-    expect(run.hasEntry('dist/scripts/upgrade-v16-to-v17.d.ts')).toBe(false);
-    expect(run.hasEntry('dist/scripts/v18-to-v19/migrate.js')).toBe(true);
-    expect(run.hasEntry('dist/scripts/v18-to-v19/migrate.d.ts')).toBe(false);
+    expect(run.hasEntry('dist/scripts/removed-migration-command.js')).toBe(true);
     expect(run.hasEntry('dist/scripts/v20-to-v21/migrate.js')).toBe(true);
     expect(run.hasEntry('dist/bin/git-warp.d.ts')).toBe(false);
     expect(implementationNonJavaScript).toEqual([]);

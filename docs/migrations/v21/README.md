@@ -18,6 +18,47 @@ v21.0.0 has no supported repair for [duplicate dots](#duplicate-dots) and, like 
 2. **Back up the repository**, including `refs/warp/*`.
 3. **Find ownerless strands.** A v19/v20 strand created without an owner cannot be converted without one. The migration lists them and changes nothing until you assign owners.
 
+## Start from an older version
+
+This package has one migration tool, `git-warp-v20-to-v21`. For an older repository, run the last published older tool first. Stop every writer and back up the repository before the first step.
+
+| Your repository | Step 1 | Step 2 |
+| --- | --- | --- |
+| v19 or v20 | None | [Run the migration](#run-the-migration) |
+| v16, v17 or v18 | `git-warp-v18-to-v19` of `@git-stunts/git-warp@20.0.0` | [Run the migration](#run-the-migration) |
+
+**A graph with a strand of v16, v17 or v18 cannot go to v21.** No published tool converts such a strand. The first command then refuses the whole graph and changes nothing.
+
+v21 gives the same nodes, properties, edges and content as the old version, with two differences:
+
+- A node that was removed and added again does not get its earlier properties and content back. The old version shows them.
+- v17 and v18 can ignore the removal of a node or an edge that another writer added. v21 applies the removal.
+
+For v16, v17 or v18, run these two commands for each graph:
+
+<!-- older-version-path -->
+```bash
+npm exec --package=@git-stunts/git-warp@20.0.0 -- git-warp-v18-to-v19 --repo ./team-repo --graph <graph-name>
+npx git-warp-v20-to-v21 --repo ./team-repo --graph <graph-name>
+```
+
+- **Do not run `npm run upgrade` of an old version first.** The step from v16 to v17 is not necessary. It also does not start in an installed package: it needs the source of the package.
+- **The first command asks for confirmation.** Add `--yes` to run it without a terminal. If you do not know the graph name, give any name: the command lists the graphs and stops.
+- **Keep the recovery refs** that the first command reports until you have verified the result.
+- The [guide of v20.0.0](https://github.com/git-stunts/git-warp/blob/v20.0.0/docs/migrations/v19/README.md#migrate-retained-v18-state-first) gives the disk space, the maintenance window and the recovery procedure for the first command.
+
+The first command stops before it changes a ref in these cases:
+
+- `legacy checkpoint commit … is outside rewritten writer history`: the v16-to-v17 upgrade wrote the checkpoint again. `unsupported graph ref blocks v18-to-v19 migration: refs/warp/<graph-name>/seek-cache`: v16 left a cache. Both refs hold only data that git-warp computes again from the writer history. Delete the ref that the message is about, then run the command again:
+
+  <!-- older-version-derived-refs -->
+  ```bash
+  git -C ./team-repo update-ref -d refs/warp/<graph-name>/checkpoints/head
+  git -C ./team-repo update-ref -d refs/warp/<graph-name>/seek-cache
+  ```
+
+- `retained ref requires a pre-v18 migration before v19: refs/warp/<graph-name>/strands/…`: v16, v17 and v18 stored a strand in a form that no published tool converts. Do not delete the strand if you need its data. Read that data with the version that wrote it.
+
 ## Run the migration
 
 ```bash

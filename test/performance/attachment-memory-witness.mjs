@@ -8,15 +8,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import Plumbing from '@git-stunts/plumbing';
-import GitTimelineHistoryAdapter from '../../dist/src/infrastructure/adapters/GitTimelineHistoryAdapter.js';
-import GitCasRepositoryAdapter from '../../dist/src/infrastructure/adapters/GitCasRepositoryAdapter.js';
-import WarpCore from '../../dist/src/domain/WarpCore.js';
-import WebCryptoAdapter from '../../dist/src/infrastructure/adapters/WebCryptoAdapter.js';
-import HostRandomAdapter from '../../dist/src/infrastructure/adapters/HostRandomAdapter.js';
-import HostClockAdapter from '../../dist/src/infrastructure/adapters/HostClockAdapter.js';
-import { DEFAULT_COMMIT_MESSAGE_CODEC } from '../../dist/src/infrastructure/adapters/TrailerCommitMessageCodecAdapter.js';
-import CasContentEncryptionPolicy from '../../dist/src/infrastructure/adapters/CasContentEncryptionPolicy.js';
-import codec from '../../dist/src/infrastructure/codecs/CborCodec.js';
+import GitTimelineHistoryAdapter from '../../src/infrastructure/adapters/GitTimelineHistoryAdapter.ts';
+import GitCasRepositoryAdapter from '../../src/infrastructure/adapters/GitCasRepositoryAdapter.ts';
+import WarpCore from '../../scripts/v18-to-v19/engine/WarpCore.ts';
+import WebCryptoAdapter from '../../src/infrastructure/adapters/WebCryptoAdapter.ts';
+import HostRandomAdapter from '../../src/infrastructure/adapters/HostRandomAdapter.ts';
+import HostClockAdapter from '../../src/infrastructure/adapters/HostClockAdapter.ts';
+import { DEFAULT_COMMIT_MESSAGE_CODEC } from '../../src/infrastructure/adapters/TrailerCommitMessageCodecAdapter.ts';
+import CasContentEncryptionPolicy from '../../src/infrastructure/adapters/CasContentEncryptionPolicy.ts';
+import codec from '../../src/infrastructure/codecs/CborCodec.ts';
 ensureDocker({ env: { GIT_STUNTS_DOCKER: existsSync('/.dockerenv') ? '1' : '0' } });
 const TOTAL = 2 * 1024 * 1024 * 1024;
 const CHUNK = 64 * 1024;
@@ -50,7 +50,7 @@ if (mode === 'eager') {
   const storage = new GitCasRepositoryAdapter({ plumbing, history: persistence, contentEncryption, clock: new HostClockAdapter() });
   await runAttachmentMemoryWitnessWithCleanup(async () => {
     const graph = await WarpCore.open({ runtimeStorage: storage, stateCache: null, persistence,
-      graphName: 'memory', writerId: 'writer', commitMessageCodec: DEFAULT_COMMIT_MESSAGE_CODEC, codec, crypto: new WebCryptoAdapter(), random: new HostRandomAdapter() });
+      graphName: 'memory', writerId: 'writer', commitMessageCodec: DEFAULT_COMMIT_MESSAGE_CODEC, codec, crypto: new WebCryptoAdapter(), clock: new HostClockAdapter(), random: new HostRandomAdapter() });
     const patch = await graph.createPatch();
     patch.addNode('large');
     await patch.attachContent('large', source(), { size: TOTAL });

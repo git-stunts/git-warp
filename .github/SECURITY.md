@@ -161,9 +161,6 @@ await graph.syncWith('http://peer:3000', {
 
 | Package | Type | Risk | Notes |
 |---|---|---|---|
-| `@flyingrobots/bijou` | CLI | Low | Terminal presentation primitives; graph-derived strings require terminal-safe rendering |
-| `@flyingrobots/bijou-node` | CLI | Medium | Node terminal and I/O adapters used by CLI presentation |
-| `@flyingrobots/bijou-tui` | CLI | Medium | Interactive terminal UI; handles user input and graph-derived presentation data |
 | `@git-stunts/git-cas` | Runtime | Medium | Git content-addressed storage, caches, and index pages; persisted data crosses a decoding and validation boundary |
 | `@noble/hashes` | Runtime | Medium | Hash primitives used for content identity; correctness is security-sensitive |
 | `@git-stunts/plumbing` | Runtime | Low | Internal package, spawns git processes with strict whitelist |
