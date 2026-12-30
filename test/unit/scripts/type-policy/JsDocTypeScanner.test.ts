@@ -77,7 +77,9 @@ describe('findJsDocTypeHits', () => {
   it('reads a type after the name, on the next line, and without braces, as TypeScript does', () => {
     expect(hits('/** @param value {any} */', 'export const x = 1;')).toEqual(['1 jsdocAny']);
     expect(hits('/**', ' * @type', ' * {any}', ' */', 'export const x = 1;')).toEqual(['3 jsdocAny']);
+    expect(hits('/** @typedef T {any} */', 'export const x = 1;')).toEqual(['1 jsdocAny']);
     expect(hits('/** @type Array<*> */', 'export const x = 1;')).toEqual(['1 jsdocEmbeddedStar']);
+    expect(hits('/** @type * */', 'export const x = 1;')).toEqual(['1 jsdocBareStar']);
   });
 
   it('ignores a tag in code or inside a word', () => {
@@ -113,11 +115,17 @@ describe('findJsDocTypeHits', () => {
     ['{a: {b: string}, c: any}', ['1 jsdocAny']],
     ['{[key: string]: *}', ['1 jsdocEmbeddedStar']],
     ['{string, any}', ['1 jsdocAny']],
+    ['{string, Array<*=>}', ['1 jsdocEmbeddedStar']],
+    ["{don't, any}", ['1 jsdocAny']],
     ["{a: 'any'}", []],
     ['{a: string} any <*>', []],
     ['{string', []],
   ])('scans the malformed type %s up to its closing brace', (type, expected) => {
     expect(hits(`/** @type ${type} */`, 'export const x = 1;')).toEqual(expected);
+  });
+
+  it('scans a malformed type up to the last token of its comment', () => {
+    expect(hits('/** @type {a:**/', 'export const x = 1;')).toEqual(['1 jsdocEmbeddedStar']);
   });
 
   it('does not take the star that starts a line for a type in a malformed type', () => {

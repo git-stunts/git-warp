@@ -8,8 +8,8 @@ import { parseTypeScript, visitSyntax } from './TypeScriptSyntax.ts';
 // inside a typedef. It always parses the type of a parameter, so the scan reads them as one.
 const CONDITIONALLY_TYPED_TAG_RE = /@(?:property|prop|typedef|callback|template)\b/g;
 
-/** Doc comments, found between parsed tokens so that a string or a regular expression never opens one. */
-function findDocComments(source: ts.SourceFile): readonly ts.TextRange[] {
+/** Comments, found between parsed tokens so that a string or a regular expression never opens one. */
+function findComments(source: ts.SourceFile): readonly ts.TextRange[] {
   const comments = new Map<number, ts.TextRange>();
   const collect = (node: ts.Node): void => {
     // The end-of-file token owns its JSDoc as a child, so JSDoc must not count as a child.
@@ -23,9 +23,7 @@ function findDocComments(source: ts.SourceFile): readonly ts.TextRange[] {
       ...(ts.getTrailingCommentRanges(source.text, node.end) ?? []),
     ];
     for (const range of ranges) {
-      if (source.text.startsWith('/**', range.pos)) {
-        comments.set(range.pos, range);
-      }
+      comments.set(range.pos, range);
     }
   };
   collect(source);
@@ -69,20 +67,24 @@ function scanMalformedType(text: string, open: number, report: (rule: JsDocTypeR
   let depth = 0;
   do {
     const token = scanner.scan();
+    if (scanner.isUnterminated()) {
+      // A lone quote, as in `{don't, any}`, must not hide the rest of the line.
+      scanner.resetTokenState(scanner.getTokenStart() + 1);
+    }
     if (token === ts.SyntaxKind.OpenBraceToken) {
       depth += 1;
     } else if (token === ts.SyntaxKind.CloseBraceToken) {
       depth -= 1;
     } else if (token === ts.SyntaxKind.AnyKeyword) {
       report('jsdocAny', scanner.getTokenStart());
-    } else if (token === ts.SyntaxKind.AsteriskToken && !scanner.hasPrecedingLineBreak()) {
+    } else if (scanner.getTokenText().startsWith('*') && !scanner.hasPrecedingLineBreak()) {
       report('jsdocEmbeddedStar', scanner.getTokenStart());
     }
   } while (depth > 0 && scanner.getTokenEnd() < end);
 }
 
 /**
- * The hits of one doc comment. TypeScript parses JSDoc only where it attaches to a declaration,
+ * The hits of one comment. TypeScript parses JSDoc only where it attaches to a declaration,
  * so the comment gets a declaration of its own here.
  */
 function findCommentHits(comment: string, firstLine: number): readonly JsDocTypeHit[] {
@@ -109,7 +111,7 @@ function findCommentHits(comment: string, firstLine: number): readonly JsDocType
 export function findJsDocTypeHits(fileName: string, content: string): readonly JsDocTypeHit[] {
   const source = parseTypeScript(fileName, content);
   const hits = new Map<string, JsDocTypeHit>();
-  for (const range of findDocComments(source)) {
+  for (const range of findComments(source)) {
     const firstLine = source.getLineAndCharacterOfPosition(range.pos).line + 1;
     for (const hit of findCommentHits(content.slice(range.pos, range.end), firstLine)) {
       hits.set(`${hit.line}:${hit.rule}`, hit);
