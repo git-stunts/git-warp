@@ -13,6 +13,7 @@ import {
   checkMaterializationCache,
 } from './checksMaterializationCache.ts';
 import { checkPackCount } from './checksPackCount.ts';
+import { checkWholeHistory } from './checksWholeHistory.ts';
 import {
   createDoctorContext,
 } from './storageCapabilities.ts';
@@ -111,17 +112,22 @@ async function executeCheck(check: { id: string; fn: (ctx: DoctorContext) => Pro
   return findings;
 }
 
+/** The checks that the storage of this repository can answer. */
+function checksFor(ctx: DoctorContext): typeof ALL_CHECKS {
+  return [
+    ...ALL_CHECKS,
+    ...(ctx.history === null ? [] : [{ id: 'whole-history', fn: checkWholeHistory }]),
+    ...(ctx.packs === null ? [] : [{ id: 'pack-count', fn: checkPackCount }]),
+    ...(ctx.materializationCacheDiagnostics === null ? [] : [{ id: 'materialization-cache', fn: checkMaterializationCache }]),
+  ];
+}
+
 /** Runs all checks with global deadline enforcement. */
 async function runChecks(ctx: DoctorContext, startMs: number): Promise<{ findings: DoctorFinding[]; checksRun: number }> {
   const findings: DoctorFinding[] = [];
   let checksRun = 0;
-  const checks = [
-    ...ALL_CHECKS,
-    ...(ctx.packs === null ? [] : [{ id: 'pack-count', fn: checkPackCount }]),
-    ...(ctx.materializationCacheDiagnostics === null ? [] : [{ id: 'materialization-cache', fn: checkMaterializationCache }]),
-  ];
 
-  for (const check of checks) {
+  for (const check of checksFor(ctx)) {
     const elapsed = Date.now() - startMs;
     if (elapsed >= ctx.policy.globalDeadlineMs) {
       findings.push({

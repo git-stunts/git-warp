@@ -8,7 +8,7 @@ import ConeWriterDivergedObstruction from '../../domain/services/cone/ConeWriter
 import ConeWriterPatches from '../../domain/services/cone/ConeWriterPatches.ts';
 import ConeRecoveryObstruction from '../../domain/services/cone/ConeRecoveryObstruction.ts';
 import type { EventId } from '../../domain/utils/EventId.ts';
-import GitLogParser from '../../domain/services/GitLogParser.ts';
+import GitLogParser, { COMMIT_LOG_FORMAT } from '../../domain/services/GitLogParser.ts';
 import type WarpStream from '../../domain/stream/WarpStream.ts';
 import type Patch from '../../domain/types/Patch.ts';
 import { buildWritersPrefix, parseWriterIdFromRef } from '../../domain/utils/RefLayout.ts';
@@ -23,9 +23,6 @@ import ConePatchFeedPort, {
   type WriterTipsOptions,
 } from '../../ports/ConePatchFeedPort.ts';
 import { toGitError, wrapGitError } from './gitErrorClassification.ts';
-
-/** Log format matching GitLogParser's record contract: sha, author, date, parents, message. */
-const CHAIN_LOG_FORMAT = '%H%n%an <%ae>%n%aI%n%P%n%B';
 
 /** The history surface the feed reads: every writer tip in one listing and one bulk log per range. */
 export type ConeFeedHistory = {
@@ -162,7 +159,7 @@ export default class GitConePatchFeedAdapter extends ConePatchFeedPort {
   ): Promise<ConeWriterDivergedObstruction | null> {
     const stream = await this.#history.logNodesStream({
       ref: walk.toSha,
-      format: CHAIN_LOG_FORMAT,
+      format: COMMIT_LOG_FORMAT,
       firstParent: true,
     });
     let expectedSha = walk.toSha;
@@ -228,7 +225,7 @@ export default class GitConePatchFeedAdapter extends ConePatchFeedPort {
   async #chain(range: ConePatchRange): Promise<Map<string, GraphNode>> {
     const stream = await this.#history.logNodesStream({
       ref: range.toSha,
-      format: CHAIN_LOG_FORMAT,
+      format: COMMIT_LOG_FORMAT,
       firstParent: true,
       ...(range.fromSha === null ? {} : { stopAt: range.fromSha }),
     });

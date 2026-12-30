@@ -18,7 +18,7 @@ Run the bounded Runtime diagnostic for each affected Lane:
 git warp doctor --repo ./team-repo --lane users
 ```
 
-Doctor reports structural, audit, hook, pack-count, and retained-materialization findings. It does not mutate authoritative history or silently repair git-cas.
+Doctor reports structural, audit, hook, pack-count, shallow-history, and retained-materialization findings. It does not mutate authoritative history or silently repair git-cas.
 
 ## Upgrade v19 to v20
 
@@ -425,6 +425,35 @@ Why that is not power-loss durability:
 Derived materialization repair may remove invalid entries; it cannot recreate missing bytes. Physical cache/page residency belongs to git-cas. Preserve WARP writer refs and content objects before attempting storage recovery.
 
 Do not move an authoritative writer ref backward without an isolated rehearsal, an additive recovery ref, and an exact replay plan.
+
+### A read fails with `E_SHALLOW_HISTORY`
+
+The repository is a shallow clone (`git fetch --depth` or `git clone --depth`), and the read or write needs a patch below its cut ([#1677](https://github.com/git-stunts/git-warp/issues/1677)). The error names the last commit that the clone has, the parent that it does not have, and the command that fetches the rest. Put your remote in place of `<remote>`:
+
+```bash
+git fetch --unshallow <remote> refs/warp/<lane>/writers/<writer>
+```
+
+The command moves no local ref. `git warp doctor` reports the same cut as the `whole-history` finding, with the code `HISTORY_SHALLOW`.
+
+A shallow clone can still do what does not need the older patches:
+
+- read from a checkpoint above the cut, or from a cone basis that came with the clone;
+- answer a sync request for patches above the cut;
+- write as a `Warp` writer, when the clone also has the cone basis and the allocation floor of that writer.
+
+It writes no checkpoint, coverage anchor, cone basis, or audit record from a cut history.
+
+v20.0.0 and earlier do not have this check. They read a cut history as a whole one, and `repair` saves a checkpoint from it. That checkpoint stays wrong after the rest is fetched. If you ran v20.0.0 in a shallow clone, fetch the whole history first. Then do one of these:
+
+- Migrate the clone to v21. The [migration](../migrations/v21/README.md) builds the checkpoint again from the whole history, and refuses a clone that is still shallow.
+- To stay on v20.0.0, remove the two derived refs, then repair. The second ref is the materialization cache of every Lane in the repository, so repair each Lane:
+
+  ```bash
+  git update-ref -d refs/warp/<lane>/checkpoints/head
+  git update-ref -d refs/cas/caches/git-warp/materializations
+  git warp repair --repo . --lane <lane> --action materialization
+  ```
 
 ### A cone write refuses with `E_CONE_LAYOUT_UNSUPPORTED`
 

@@ -72,6 +72,8 @@ class WarpGraphMockPersistence {
   readonly configSet = vi.fn().mockResolvedValue(undefined);
   readonly nodeExists = vi.fn().mockResolvedValue(true);
   readonly isAncestor = vi.fn().mockResolvedValue(true);
+  /** No clone, so no cut (#1677). */
+  readonly writerHistoryCut = vi.fn().mockResolvedValue(null);
   readonly logNodes = vi.fn().mockResolvedValue('');
   readonly logNodesStream = vi.fn();
   readonly countNodes = vi.fn().mockResolvedValue(0);

@@ -2,6 +2,8 @@ import { DERIVED_BASIS_ADMISSION_EPOCH } from '../../../../src/domain/services/s
 import { describe, expect, it, vi } from 'vitest';
 import { RetentionWitness } from '@git-stunts/git-cas';
 import { Dot } from '../../../../src/domain/crdt/Dot.ts';
+import ShallowHistoryError from '../../../../src/domain/errors/ShallowHistoryError.ts';
+import { buildCoverageRef } from '../../../../src/domain/utils/RefLayout.ts';
 import { LWWRegister } from '../../../../src/domain/crdt/LWW.ts';
 import ORSet from '../../../../src/domain/crdt/ORSet.ts';
 import VersionVector from '../../../../src/domain/crdt/VersionVector.ts';
@@ -764,6 +766,15 @@ describe('CborCheckpointStoreAdapter materialization lifecycle', () => {
     expect(DEFAULT_COMMIT_MESSAGE_CODEC.detectKind(
       (await fixture.history.getNodeInfo(anchor)).message,
     )).toBe('anchor');
+  });
+
+  it('publishes no coverage of a writer history that a shallow clone cut (#1677)', async () => {
+    const fixture = createFixture();
+    const parents = await seedParents(fixture, 1);
+    const refusal = new ShallowHistoryError({ commit: 'b'.repeat(40), parent: 'a'.repeat(40), ref: null });
+    vi.spyOn(fixture.history, 'writerHistoryCut').mockResolvedValue(refusal as never);
+    await expect(fixture.checkpoints.publishCoverage({ graphName: 'test', parents })).rejects.toBe(refusal);
+    expect(await fixture.history.readRef(buildCoverageRef('test'))).toBeNull();
   });
 });
 

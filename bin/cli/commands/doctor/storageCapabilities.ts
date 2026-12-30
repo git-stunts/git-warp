@@ -4,6 +4,7 @@ import { buildWritersPrefix } from '../../../../src/domain/utils/RefLayout.ts';
 import type WarpStateCachePort from '../../../../src/ports/WarpStateCachePort.ts';
 import type MaterializationCacheDiagnosticsPort
   from '../../../../src/ports/MaterializationCacheDiagnosticsPort.ts';
+import GitTimelineHistoryAdapter from '../../../../src/infrastructure/adapters/GitTimelineHistoryAdapter.ts';
 import defaultCodec from '../../../../src/infrastructure/codecs/CborCodec.ts';
 import { DEFAULT_COMMIT_MESSAGE_CODEC } from '../../../../src/infrastructure/adapters/TrailerCommitMessageCodecAdapter.ts';
 import defaultCrypto from '../../../../src/infrastructure/adapters/NodeCryptoSingleton.ts';
@@ -43,6 +44,7 @@ export async function createDoctorContext(
     repoPath: options.repo,
     hookPaths,
     packs: packs ?? null,
+    history: persistence instanceof GitTimelineHistoryAdapter ? persistence : null,
   };
 }
 
