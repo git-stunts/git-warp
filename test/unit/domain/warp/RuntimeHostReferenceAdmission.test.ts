@@ -6,7 +6,7 @@
  * different policies.
  */
 
-import { describe, expect, it } from 'vitest';
+import { assert, describe, expect, it } from 'vitest';
 import RuntimeHost from '../../../../src/domain/RuntimeHost.ts';
 import CheckpointTailAdmissionBinding from '../../../../src/domain/services/optic/CheckpointTailAdmissionBinding.ts';
 import ReferenceAdmissionPolicy from '../../../../src/domain/services/ReferenceAdmissionPolicy.ts';
@@ -24,9 +24,7 @@ async function open(graphName: string, referenceAdmission?: ReferenceAdmissionPo
     persistence: new InMemoryGraphAdapter(), graphName, writerId: 'client',
     ...(referenceAdmission === undefined ? {} : { referenceAdmission }),
   });
-  if (!(runtime instanceof RuntimeHost)) {
-    throw new Error('expected the runtime host');
-  }
+  assert(runtime instanceof RuntimeHost);
   return runtime;
 }
 
