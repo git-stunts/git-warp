@@ -4,6 +4,7 @@ import CompleteCoverage from '../../../../../src/domain/api/CompleteCoverage.ts'
 import EdgeQuestion from '../../../../../src/domain/api/EdgeQuestion.ts';
 import EdgeSelection, { type EdgeSelectionCriteria } from '../../../../../src/domain/api/EdgeSelection.ts';
 import type OpticEdgeReading from '../../../../../src/domain/api/OpticEdgeReading.ts';
+import type { AttachmentOwnerRecord } from '../../../../../src/domain/graph/AttachmentRecord.ts';
 import EdgeRecord from '../../../../../src/domain/graph/EdgeRecord.ts';
 import type ConeBasis from '../../../../../src/domain/services/cone/ConeBasis.ts';
 import ConeEdgeRecord from '../../../../../src/domain/services/cone/ConeEdgeRecord.ts';
@@ -68,7 +69,7 @@ type Reduced = { readonly present: ReadonlySet<string>; readonly select: (select
 function reduced(state: WarpState, edgeKeys: readonly string[]): Reduced {
   const present = new Set(edgeKeys.filter((edgeKey) => edgeVisible(state, edgeKey)));
   const shown = new Map<string, Set<string>>();
-  const show = (name: string, owner: object): void => {
+  const show = (name: string, owner: AttachmentOwnerRecord): void => {
     if (owner instanceof EdgeRecord) {
       const edgeKey = encodeEdgeKey(owner.from.toString(), owner.to.toString(), owner.typeId.toString());
       shown.set(name, (shown.get(name) ?? new Set()).add(edgeKey));
@@ -171,7 +172,8 @@ async function checkRoot(at: { readonly store: InMemoryConeRecordStore; readonly
   return orders;
 }
 
-async function foldChecked(order: readonly PatchEntry[], edgeKeys: readonly string[], checkEach: boolean, tally: Tally): Promise<string[][]> {
+async function foldChecked(order: readonly PatchEntry[], edgeKeys: readonly string[], options: { readonly tally: Tally; readonly checks: 'at-steps' | 'at-end' }): Promise<string[][]> {
+  const { tally, checks } = options;
   const store = new InMemoryConeRecordStore();
   const state = WarpState.empty();
   let root = ConeRoot.empty();
@@ -180,7 +182,7 @@ async function foldChecked(order: readonly PatchEntry[], edgeKeys: readonly stri
     expect(await ConeFold.fold(session, entry)).toBeInstanceOf(ConeFolded);
     root = await session.commit();
     applyFast(state, entry.patch, entry.sha);
-    if (checkEach && position % 10 === 0) {
+    if (checks === 'at-steps' && position % 10 === 0) {
       await checkRoot({ store, root, state, edgeKeys }, tally);
     }
   }
@@ -193,8 +195,8 @@ describe('edge selection oracle (#816 S4): a paged selection equals the filter o
     for (let run = 0; run < HISTORIES; run += 1) {
       const { chains, edgeKeys } = new ConeHistoryGenerator(SEED + run, shape).generate();
       const rng = createRng((SEED + run) ^ 0x816);
-      const first = await foldChecked(interleave(rng, chains), edgeKeys, true, tally);
-      expect(await foldChecked(interleave(rng, chains), edgeKeys, false, tally), `order across fold orders, seed ${String(SEED + run)}`).toEqual(first);
+      const first = await foldChecked(interleave(rng, chains), edgeKeys, { tally, checks: 'at-steps' });
+      expect(await foldChecked(interleave(rng, chains), edgeKeys, { tally, checks: 'at-end' }), `order across fold orders, seed ${String(SEED + run)}`).toEqual(first);
     }
     expect(tally.edges).toBeGreaterThan(100);
     expect(tally.paged).toBeGreaterThan(20);

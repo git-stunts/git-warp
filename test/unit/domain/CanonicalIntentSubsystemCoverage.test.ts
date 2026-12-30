@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import TombstonedDotLimits from '../../../src/domain/artifacts/TombstonedDotLimits.ts';
 import Intent from '../../../src/domain/api/Intent.ts';
 import IntentSequence from '../../../src/domain/api/IntentSequence.ts';
 import { applyIntentToPatch, intentFromOperation } from '../../../src/domain/api/IntentRuntime.ts';
@@ -440,7 +441,7 @@ describe('Unit coverage across #1451 touched subsystems', () => {
         baseRegisterEvent: e1,
         baseRegisterCleared: false,
         baseAlive: true,
-        floatingTombstones: new Set(),
+        floatingTombstones: new Set(), tombstonedDotLimits: TombstonedDotLimits.of([]), liveDots: null,
       },
       tailEntries: tailClear,
       nodeId: 'n',

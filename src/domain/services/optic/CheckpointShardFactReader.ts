@@ -12,8 +12,12 @@ import {
   NODE_LIFECYCLE_RECEIPT_PATH,
   nodeLifecycleShardPath,
 } from '../index/NodeLifecycleShardReader.ts';
+import { decodeHiddenEdgeShard, hiddenEdgeShardPath } from '../index/HiddenEdgeShardReader.ts';
+import type { HiddenEdgeRecord } from '../../artifacts/HiddenEdgeRecord.ts';
 import type { NodeLifecycleReceipt } from '../../artifacts/NodeLifecycleReceipt.ts';
 import type { NodeLifecycleRecord } from '../../artifacts/NodeLifecycleRecord.ts';
+import type NodeLiveDots from '../../artifacts/NodeLiveDots.ts';
+import type TombstonedDotLimits from '../../artifacts/TombstonedDotLimits.ts';
 import type CodecValue from '../../types/codec/CodecValue.ts';
 import CheckpointNeighborhoodPageReader, {
   type CheckpointShardNeighborhoodPage,
@@ -38,10 +42,19 @@ export type {
  * tombstones that decide a tail add of the node, or `unwitnessed` when the
  * basis does not carry records. `floatingTombstones` joins the receipt's
  * tombstones that no entry holds with the tombstoned dots of the node's own
- * record: a tail add of the node can carry only those dots.
+ * record. `tombstonedDotLimits` tells which other dots a tail add of the node
+ * can carry that are tombstoned under another node (#1648); it is null when
+ * the receipt has an earlier schema, and then any dot can be. `liveDots` holds
+ * the dots that keep the node live; it is null when no record stores them.
  */
 export type CheckpointNodeLifecycleRecord =
-  | Readonly<{ kind: 'witnessed'; record: NodeLifecycleRecord | null; floatingTombstones: ReadonlySet<string> }>
+  | Readonly<{
+      kind: 'witnessed';
+      record: NodeLifecycleRecord | null;
+      floatingTombstones: ReadonlySet<string>;
+      tombstonedDotLimits: TombstonedDotLimits | null;
+      liveDots: NodeLiveDots | null;
+    }>
   | Readonly<{ kind: 'unwitnessed' }>;
 
 const UNWITNESSED_NODE_LIFECYCLE: CheckpointNodeLifecycleRecord = Object.freeze({ kind: 'unwitnessed' });
@@ -164,17 +177,68 @@ export default class CheckpointShardFactReader {
     basis: CheckpointTailIndexBasis,
     nodeId: string,
   ): Promise<CheckpointNodeLifecycleRecord> {
+    const lifecycleOf = await this._nodeLifecycleReader(basis);
+    return await lifecycleOf(nodeId);
+  }
+
+  /** The lifecycle records of several nodes. Each shard is read once. */
+  async readNodeLifecycles(
+    basis: CheckpointTailIndexBasis,
+    nodeIds: Iterable<string>,
+  ): Promise<ReadonlyMap<string, CheckpointNodeLifecycleRecord>> {
+    const lifecycleOf = await this._nodeLifecycleReader(basis);
+    const lifecycles = new Map<string, CheckpointNodeLifecycleRecord>();
+    for (const nodeId of nodeIds) {
+      lifecycles.set(nodeId, await lifecycleOf(nodeId));
+    }
+    return lifecycles;
+  }
+
+  /** Reads the receipt once, and each shard once, for all the nodes that the caller asks for. */
+  private async _nodeLifecycleReader(
+    basis: CheckpointTailIndexBasis,
+  ): Promise<(nodeId: string) => Promise<CheckpointNodeLifecycleRecord>> {
     const receiptToken = basis.manifest.livenessRoots.get(NODE_LIFECYCLE_RECEIPT_PATH);
     if (receiptToken === undefined) {
-      return UNWITNESSED_NODE_LIFECYCLE;
+      return async () => await Promise.resolve(UNWITNESSED_NODE_LIFECYCLE);
     }
     const receipt = await this._requireNodeLifecycleReceipt(basis, receiptToken);
-    const path = nodeLifecycleShardPath(nodeId);
-    const token = basis.manifest.livenessRoots.get(path);
-    const record = token === undefined
-      ? null
-      : (await this._readNodeLifecycleShard(basis, path, token)).get(nodeId) ?? null;
-    return Object.freeze({ kind: 'witnessed', record, floatingTombstones: nodeTombstones(receipt, record) });
+    const shards = new Map<string, ReadonlyMap<string, NodeLifecycleRecord>>();
+    return async (nodeId) => {
+      const path = nodeLifecycleShardPath(nodeId);
+      let shard = shards.get(path);
+      if (shard === undefined) {
+        shard = await this._nodeLifecycleShardAt(basis, path);
+        shards.set(path, shard);
+      }
+      return witnessedLifecycle(receipt, shard.get(nodeId) ?? null);
+    };
+  }
+
+  /**
+   * The checkpoint's hidden edges of the given nodes, and the shards that hold
+   * them (#1663). `records` is null when the receipt is missing or does not
+   * count the hidden edge shards: then the checkpoint does not know them. With
+   * the count, a node without a record has no hidden edge.
+   */
+  async readHiddenEdges(basis: CheckpointTailIndexBasis, nodeIds: Iterable<string>): Promise<Readonly<{
+    records: ReadonlyMap<string, HiddenEdgeRecord> | null;
+    shards: readonly ReadIdentityIndexShard[];
+  }>> {
+    const receiptToken = basis.manifest.livenessRoots.get(NODE_LIFECYCLE_RECEIPT_PATH);
+    if (receiptToken === undefined
+      || (await this._requireNodeLifecycleReceipt(basis, receiptToken)).hiddenEdgeShardCount === null) {
+      return { records: null, shards: [] };
+    }
+    const nodes = [...nodeIds];
+    const shards = shardIdentities([...new Set([NODE_LIFECYCLE_RECEIPT_PATH, ...nodes.map(hiddenEdgeShardPath)])]
+      .map((path) => ({ path, oid: basis.manifest.livenessRoots.get(path) })));
+    const records = new Map<string, HiddenEdgeRecord>();
+    for (const { path, oid } of shards.slice(1)) {
+      const shard = await this._decodeLivenessMember(basis, { path, token: oid }, (decoded) => decodeHiddenEdgeShard(decoded, path));
+      recordsOf(shard, nodes).forEach((record) => records.set(record.nodeId, record));
+    }
+    return { records, shards };
   }
 
   nodeLifecycleShardIdentities(
@@ -202,6 +266,14 @@ export default class CheckpointShardFactReader {
   ): readonly ReadIdentityIndexShard[] {
     const path = this._propertyPath(basis, nodeId);
     return shardIdentities([{ path, oid: basis.manifest.propertyRoots.get(path) }]);
+  }
+
+  private async _nodeLifecycleShardAt(
+    basis: CheckpointTailIndexBasis,
+    path: string,
+  ): Promise<ReadonlyMap<string, NodeLifecycleRecord>> {
+    const token = basis.manifest.livenessRoots.get(path);
+    return token === undefined ? new Map() : await this._readNodeLifecycleShard(basis, path, token);
   }
 
   private async _readNodeLifecycleShard(
@@ -255,6 +327,23 @@ export default class CheckpointShardFactReader {
       : materializationPropertyShardPath(nodeId);
   }
 
+}
+
+function recordsOf(shard: ReadonlyMap<string, HiddenEdgeRecord>, nodeIds: readonly string[]): readonly HiddenEdgeRecord[] {
+  return nodeIds.map((nodeId) => shard.get(nodeId)).filter((record) => record !== undefined);
+}
+
+function witnessedLifecycle(
+  receipt: NodeLifecycleReceipt,
+  record: NodeLifecycleRecord | null,
+): CheckpointNodeLifecycleRecord {
+  return Object.freeze({
+    kind: 'witnessed',
+    record,
+    floatingTombstones: nodeTombstones(receipt, record),
+    tombstonedDotLimits: receipt.tombstonedDotLimits,
+    liveDots: record?.liveDots ?? null,
+  });
 }
 
 function rethrowLogicalShardReadFailure(

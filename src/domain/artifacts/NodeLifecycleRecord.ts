@@ -2,6 +2,7 @@ import { Dot } from '../crdt/Dot.ts';
 import WarpError from '../errors/WarpError.ts';
 import { EventId } from '../utils/EventId.ts';
 import LegacyEventId from '../utils/LegacyEventId.ts';
+import NodeLiveDots from './NodeLiveDots.ts';
 
 /**
  * One node's lifecycle records at a checkpoint, with the EventId of every
@@ -20,6 +21,10 @@ import LegacyEventId from '../utils/LegacyEventId.ts';
  * add can still arrive as checkpoint tail; a bounded read of the node checks
  * a tail add's dot against this list. The list lives with the node, so it
  * grows with the node's own removes, not with the graph's.
+ *
+ * `liveDots` holds the dots that keep the node live, and none for an absent
+ * node (#1648). It is null in a record of an earlier schema, which means
+ * "not known" and never "no live dots".
  */
 export class NodeLifecycleRecord {
   readonly nodeId: string;
@@ -27,6 +32,7 @@ export class NodeLifecycleRecord {
   readonly clear: EventId | null;
   readonly pendingRemoves: readonly EventId[];
   readonly tombstonedDots: readonly string[];
+  readonly liveDots: NodeLiveDots | null;
   /** Property key to register EventId, in ascending key order. */
   readonly #registers: ReadonlyMap<string, EventId | LegacyEventId>;
   readonly #clearedRegisters: ReadonlySet<string>;
@@ -39,6 +45,7 @@ export class NodeLifecycleRecord {
     readonly registers: readonly (readonly [string, EventId | LegacyEventId])[];
     readonly clearedRegisters?: readonly string[];
     readonly tombstonedDots: readonly string[];
+    readonly liveDots: NodeLiveDots | null;
   }) {
     requireNodeId(fields.nodeId);
     this.nodeId = fields.nodeId;
@@ -48,6 +55,7 @@ export class NodeLifecycleRecord {
     this.#registers = requireRegisters(fields.registers);
     this.#clearedRegisters = requireClearedRegisters(fields.clearedRegisters ?? [], this.#registers);
     this.tombstonedDots = requireTombstonedDots(fields.tombstonedDots);
+    this.liveDots = requireLiveDots(fields.liveDots, this.tombstonedDots);
     Object.freeze(this);
   }
 
@@ -114,6 +122,20 @@ function requireTombstonedDots(dots: readonly string[]): readonly string[] {
     previous = dot;
   }
   return Object.freeze([...dots]);
+}
+
+/** A tombstoned dot is never live. */
+function requireLiveDots(liveDots: NodeLiveDots | null, tombstonedDots: readonly string[]): NodeLiveDots | null {
+  if (liveDots === null) {
+    return null;
+  }
+  if (!(liveDots instanceof NodeLiveDots)) {
+    throw recordError('liveDots must be a NodeLiveDots or null');
+  }
+  if (tombstonedDots.some((dot) => liveDots.dots.includes(dot))) {
+    throw recordError('liveDots must not hold a tombstoned dot');
+  }
+  return liveDots;
 }
 
 function requireRegisterKey(key: string, previous: string): void {

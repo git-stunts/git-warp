@@ -15,9 +15,9 @@ const SHA = 'a'.repeat(40);
 
 /**
  * CBOR items of one removed-node record in a lifecycle shard: 15, plus its tombstoned-dot
- * list and the one dot in it.
+ * list and the one dot in it, and its empty live-dot list.
  */
-export const REMOVED_RECORD_ITEMS = 17;
+export const REMOVED_RECORD_ITEMS = 18;
 /** CBOR items of the lifecycle shard envelope around its records. */
 export const LIFECYCLE_ENVELOPE_ITEMS = 5;
 

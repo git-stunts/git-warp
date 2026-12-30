@@ -24,3 +24,13 @@ export const LAYOUT_9_GEOMETRY = 'git-warp cone record trie\nlayout 9: 16-way ro
 
 /** Layout 9 (#1437) with the admission line. */
 export const LAYOUT_9_MARKER = `${LAYOUT_9_GEOMETRY}${ADMISSION}`;
+
+/** Layout 10 (#1293) without the admission line: presence blocks, and no word about the overruled clears (#1669). */
+export const LAYOUT_10_GEOMETRY = 'git-warp cone record trie\nlayout 10: 16-way route digits, buckets of 32 records; entity admission index; concurrent siblings; '
+  + 'ordinal liveness, adjacency and edge-label selection blocks of 1024 ordinals in chunks of 65536; no adjacency pages; '
+  + 'radix-4 selection directories with buckets of at most 32 entries and ordered chunk traversal; '
+  + 'ordered radix-4 edge posting lists by direction and subject, with and without a label, with buckets of at most 32 entries; '
+  + 'property and byte-content presence blocks under one shared directory per OR-Set\n';
+
+/** Layout 10 (#1293) with the admission line. */
+export const LAYOUT_10_MARKER = `${LAYOUT_10_GEOMETRY}${ADMISSION}`;

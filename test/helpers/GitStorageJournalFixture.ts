@@ -22,6 +22,7 @@ export async function withGitStorageHost<T>(
   cwd: string,
   writerId: string,
   work: (host: GitStorageHost) => Promise<T>,
+  graphName: string = JOURNAL_GRAPH,
 ): Promise<T> {
   const ports = getDefaultRuntimeHostNodePorts();
   const storage = await GitStorage.open({ cwd });
@@ -30,7 +31,7 @@ export async function withGitStorageHost<T>(
     const host = await openRuntimeHostProduct({
       persistence: binding.history,
       runtimeStorage: binding.runtimeStorage,
-      graphName: JOURNAL_GRAPH,
+      graphName,
       writerId,
       codec: ports.codec,
       crypto: ports.crypto,

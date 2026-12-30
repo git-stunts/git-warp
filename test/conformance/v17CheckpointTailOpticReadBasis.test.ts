@@ -108,7 +108,7 @@ describe('v17 checkpoint-tail optic read basis', () => {
     materialization.expectUnused();
   });
 
-  it('requires tail node removes to fail closed without materialization', async () => {
+  it('answers a tail node remove from the stored live dots without materialization (#1648)', async () => {
     const graphName = 'v17-optic-node-remove-tail-red';
     const fixture = await V17CheckpointTailOpticGraphFixture.openIndexedCheckpoint(graphName);
     const graph = fixture.graph;
@@ -121,13 +121,27 @@ describe('v17 checkpoint-tail optic read basis', () => {
     );
     const readPath = new V17PublicOpticReadPath(graph.worldline());
 
-    await failures.expectNoBoundedBasisFailure({
-      read: readPath.readNode(CHECKPOINT_NODE_ID),
-      graphName,
-      opticKind: 'node',
-      target: { nodeId: CHECKPOINT_NODE_ID },
-      cause: 'tail-node-remove-needs-raw-liveness-witnesses',
-    });
+    const result = await readPath.readNode(CHECKPOINT_NODE_ID);
+
+    materialization.expectUnused();
+    expect(result).toMatchObject({ nodeId: CHECKPOINT_NODE_ID, alive: false });
+    failures.expectTailWitnessCount(result, 1);
+  });
+
+  it('answers from the stored live dots when the tail removes another node (#1648)', async () => {
+    const fixture = await V17CheckpointTailOpticGraphFixture.openIndexedCheckpoint('v17-optic-other-node-remove-tail');
+    const graph = fixture.graph;
+    await graph.patch((patch) => { patch.addNode('node:tail-only'); });
+    await graph.patch((patch) => { patch.removeNode('node:tail-only'); });
+    const materialization = new V17MaterializationFallbackTrap(
+      graph,
+      'tail remove of another node must not fall back to materialization',
+    );
+    const readPath = new V17PublicOpticReadPath(graph.worldline());
+
+    await expect(readPath.readNode(CHECKPOINT_NODE_ID)).resolves.toMatchObject({ alive: true });
+    await expect(readPath.readNodeProperty(CHECKPOINT_NODE_ID, PROPERTY_KEY))
+      .resolves.toMatchObject({ value: CHECKPOINT_PROPERTY_VALUE });
     materialization.expectUnused();
   });
 
