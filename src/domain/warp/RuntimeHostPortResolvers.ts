@@ -1,5 +1,5 @@
 import { requireCommitMessageCodec } from '../services/codec/CommitMessageCodecRequirement.ts';
-import WarpError from '../errors/WarpError.ts';
+import RuntimeHostPortContract from './RuntimeHostPortContract.ts';
 import type ClockPort from '../../ports/ClockPort.ts';
 import type CodecPort from '../../ports/CodecPort.ts';
 import type CommitMessageCodecPort from '../../ports/CommitMessageCodecPort.ts';
@@ -62,62 +62,84 @@ export function installRuntimeHostOperationPolicyResolver(resolver: RuntimeHostO
   runtimeHostOperationPolicyResolver = resolver;
 }
 
+const COMMIT_MESSAGE_CODEC = new RuntimeHostPortContract<CommitMessageCodecPort>({
+  port: 'commitMessageCodec',
+  code: 'E_MESSAGE_CODEC_REQUIRED',
+  absent: 'commitMessageCodec is required at the runtime boundary',
+  methods: ['encodePatch', 'decodePatch', 'encodeCheckpoint', 'decodeCheckpoint', 'encodeAnchor', 'decodeAnchor', 'detectKind'],
+});
+const CODEC = new RuntimeHostPortContract<CodecPort>({
+  port: 'codec',
+  code: 'E_CODEC_REQUIRED',
+  absent: 'codec is required at the runtime boundary',
+  methods: ['encode', 'decode', 'decodeWithin'],
+});
+const CRYPTO = new RuntimeHostPortContract<CryptoPort>({
+  port: 'crypto',
+  code: 'E_CRYPTO_REQUIRED',
+  absent: 'crypto is required at the runtime boundary',
+  methods: ['hash', 'hmac', 'timingSafeEqual'],
+});
+const RANDOM = new RuntimeHostPortContract<RandomPort>({
+  port: 'random',
+  code: 'E_RANDOM_REQUIRED',
+  absent: 'random is required at the runtime boundary: pass a RandomPort as `random` (HostRandomAdapter for host entropy) or install the default runtime ports',
+  methods: ['randomBytes'],
+});
+const CLOCK = new RuntimeHostPortContract<ClockPort>({
+  port: 'clock',
+  code: 'E_CLOCK_REQUIRED',
+  absent: 'clock is required at the runtime boundary: pass a ClockPort as `clock` (HostClockAdapter for the host wall clock) or install the default runtime ports',
+  methods: ['nowMs'],
+});
+const TRUST_CRYPTO = new RuntimeHostPortContract<TrustCryptoPort>({
+  port: 'trustCrypto',
+  code: 'E_TRUST_CRYPTO_REQUIRED',
+  absent: 'trustCrypto is required when trust mode is enabled',
+  methods: ['verifySignature', 'computeKeyFingerprint'],
+});
+const SYNC_HTTP_CLIENT = new RuntimeHostPortContract<SyncHttpClientPort>({
+  port: 'httpClient',
+  code: 'E_SYNC_HTTP_CLIENT_REQUIRED',
+  absent: 'the installed httpClient resolver returned no client',
+  methods: ['exchange'],
+});
+const OPERATION_POLICY = new RuntimeHostPortContract<OperationPolicyPort>({
+  port: 'operationPolicy',
+  code: 'E_SYNC_OPERATION_POLICY_REQUIRED',
+  absent: 'the installed operationPolicy resolver returned no policy',
+  methods: ['execute', 'stream'],
+});
+const RUNTIME_STORAGE = new RuntimeHostPortContract<RuntimeStorageProviderPort>({
+  port: 'runtimeStorage',
+  code: 'E_RUNTIME_STORAGE_REQUIRED',
+  absent: 'runtime storage is required at the runtime boundary',
+  methods: ['createRuntimeStorageServices'],
+});
+
 export async function resolveConfiguredCommitMessageCodec(
   commitMessageCodec: CommitMessageCodecPort | undefined,
 ): Promise<CommitMessageCodecPort> {
-  if (commitMessageCodec !== undefined) {
-    return commitMessageCodec;
-  }
-  const resolvedCodec = runtimeHostCommitMessageCodecResolver === null
-    ? undefined
-    : await runtimeHostCommitMessageCodecResolver();
-  return requireCommitMessageCodec(resolvedCodec);
+  const resolved = commitMessageCodec === undefined
+    ? await runtimeHostCommitMessageCodecResolver?.()
+    : commitMessageCodec;
+  return COMMIT_MESSAGE_CODEC.require(requireCommitMessageCodec(resolved));
 }
 
 export async function resolveConfiguredCodec(codec: CodecPort | undefined): Promise<CodecPort> {
-  if (codec !== undefined) {
-    return codec;
-  }
-  if (runtimeHostCodecResolver === null) {
-    throw new WarpError('codec is required at the runtime boundary', 'E_CODEC_REQUIRED');
-  }
-  return await runtimeHostCodecResolver();
+  return CODEC.require(codec === undefined ? await runtimeHostCodecResolver?.() : codec);
 }
 
 export async function resolveConfiguredCrypto(crypto: CryptoPort | undefined): Promise<CryptoPort> {
-  if (crypto !== undefined) {
-    return crypto;
-  }
-  if (runtimeHostCryptoResolver === null) {
-    throw new WarpError('crypto is required at the runtime boundary', 'E_CRYPTO_REQUIRED');
-  }
-  return await runtimeHostCryptoResolver();
+  return CRYPTO.require(crypto === undefined ? await runtimeHostCryptoResolver?.() : crypto);
 }
 
 export async function resolveConfiguredRandom(random: RandomPort | undefined): Promise<RandomPort> {
-  if (random !== undefined) {
-    return random;
-  }
-  if (runtimeHostRandomResolver === null) {
-    throw new WarpError(
-      'random is required at the runtime boundary: pass a RandomPort as `random` (HostRandomAdapter for host entropy) or install the default runtime ports',
-      'E_RANDOM_REQUIRED',
-    );
-  }
-  return await runtimeHostRandomResolver();
+  return RANDOM.require(random === undefined ? await runtimeHostRandomResolver?.() : random);
 }
 
 export async function resolveConfiguredClock(clock: ClockPort | undefined): Promise<ClockPort> {
-  if (clock !== undefined) {
-    return clock;
-  }
-  if (runtimeHostClockResolver === null) {
-    throw new WarpError(
-      'clock is required at the runtime boundary: pass a ClockPort as `clock` (HostClockAdapter for the host wall clock) or install the default runtime ports',
-      'E_CLOCK_REQUIRED',
-    );
-  }
-  return await runtimeHostClockResolver();
+  return CLOCK.require(clock === undefined ? await runtimeHostClockResolver?.() : clock);
 }
 
 export async function resolveConfiguredTrustCrypto(
@@ -125,39 +147,42 @@ export async function resolveConfiguredTrustCrypto(
   normalizedTrust: NormalizedTrustConfig,
 ): Promise<TrustCryptoPort | undefined> {
   if (trustCrypto !== undefined) {
-    return trustCrypto;
+    return TRUST_CRYPTO.require(trustCrypto);
   }
   if (normalizedTrust.mode === 'off') {
     return undefined;
   }
-  if (runtimeHostTrustCryptoResolver === null) {
-    throw new WarpError('trustCrypto is required when trust mode is enabled', 'E_TRUST_CRYPTO_REQUIRED');
-  }
-  return await runtimeHostTrustCryptoResolver();
+  return TRUST_CRYPTO.require(await runtimeHostTrustCryptoResolver?.());
 }
 
 /** A runtime opens without a sync HTTP client; an HTTP sync then fails with `E_SYNC_HTTP_CLIENT_REQUIRED`. */
 export async function resolveConfiguredSyncHttpClient(
   httpClient: SyncHttpClientPort | undefined,
 ): Promise<SyncHttpClientPort | undefined> {
-  return httpClient ?? await runtimeHostSyncHttpClientResolver?.();
+  if (httpClient !== undefined && httpClient !== null) {
+    return SYNC_HTTP_CLIENT.require(httpClient);
+  }
+  if (runtimeHostSyncHttpClientResolver === null) {
+    return undefined;
+  }
+  return SYNC_HTTP_CLIENT.require(await runtimeHostSyncHttpClientResolver());
 }
 
 /** A runtime opens without an operation policy; a sync then fails with `E_SYNC_OPERATION_POLICY_REQUIRED`. */
 export async function resolveConfiguredOperationPolicy(
   operationPolicy: OperationPolicyPort | undefined,
 ): Promise<OperationPolicyPort | undefined> {
-  return operationPolicy ?? await runtimeHostOperationPolicyResolver?.();
+  if (operationPolicy !== undefined && operationPolicy !== null) {
+    return OPERATION_POLICY.require(operationPolicy);
+  }
+  if (runtimeHostOperationPolicyResolver === null) {
+    return undefined;
+  }
+  return OPERATION_POLICY.require(await runtimeHostOperationPolicyResolver());
 }
 
-export function resolveConfiguredRuntimeStorage(
+export async function resolveConfiguredRuntimeStorage(
   runtimeStorage: RuntimeStorageProviderPort | null | undefined,
 ): Promise<RuntimeStorageProviderPort> {
-  if (runtimeStorage !== null && runtimeStorage !== undefined) {
-    return Promise.resolve(runtimeStorage);
-  }
-  return Promise.reject(new WarpError(
-    'runtime storage is required at the runtime boundary',
-    'E_RUNTIME_STORAGE_REQUIRED',
-  ));
+  return await Promise.resolve(RUNTIME_STORAGE.require(runtimeStorage));
 }
