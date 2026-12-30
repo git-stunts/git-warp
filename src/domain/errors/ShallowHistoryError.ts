@@ -10,7 +10,9 @@ export type HistoryCut = Readonly<{
 
 /**
  * A read reached the cut of a shallow clone, so it would answer from a part of the
- * history (#1677). `repair` is the command that fetches the rest.
+ * history (#1677). `repair` is the command that fetches the rest. Its empty `--refmap`
+ * stops Git from also updating the refs that the configured refspecs of the remote map: a
+ * refspec with `+` would move a writer ref back over patches that were not pushed.
  */
 export default class ShallowHistoryError extends WarpError {
   static readonly E_SHALLOW_HISTORY = 'E_SHALLOW_HISTORY';
@@ -19,7 +21,7 @@ export default class ShallowHistoryError extends WarpError {
   readonly repair: string;
 
   constructor(cut: HistoryCut) {
-    const repair = ['git fetch --unshallow <remote>', ...(cut.ref === null ? [] : [cut.ref])].join(' ');
+    const repair = `git fetch --unshallow --refmap= <remote> ${cut.ref ?? '<ref>'}`;
     super(
       `This repository is a shallow clone. The history of ${cut.ref ?? 'a WARP ref'} is cut at commit ${cut.commit}, `
         + `whose parent ${cut.parent} was not fetched. Run "${repair}", then try again.`,

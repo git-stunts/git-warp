@@ -6,10 +6,13 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import ShallowHistoryError from '../../../../src/domain/errors/ShallowHistoryError.ts';
+import AssetHandle from '../../../../src/domain/storage/AssetHandle.ts';
 import GitLogParser, { COMMIT_LOG_FORMAT } from '../../../../src/domain/services/GitLogParser.ts';
 import readFirstParentLog from '../../../../src/infrastructure/adapters/GitFirstParentLog.ts';
 import GitShallowFile from '../../../../src/infrastructure/adapters/GitShallowFile.ts';
+import { DEFAULT_COMMIT_MESSAGE_CODEC } from '../../../../src/infrastructure/adapters/TrailerCommitMessageCodecAdapter.ts';
 import GitTimelineHistoryAdapter from '../../../../src/infrastructure/adapters/GitTimelineHistoryAdapter.ts';
+import { createGitCasPatchStorage } from '../../../../src/ports/CommitMessageCodecPort.ts';
 import type { CollectableStream, GitPlumbing } from '../../../../src/infrastructure/adapters/gitErrorClassification.ts';
 
 const TIP = 'c'.repeat(40);
@@ -56,6 +59,8 @@ function scripted(answers: Answers, logs: Readonly<Record<string, readonly (stri
 const shown = (sha: string, parents = ''): string => [sha, 'A <a@x>', '2026-01-01T00:00:00Z', parents, 'message'].join('\0');
 const logged = (sha: string, parents = ''): string => `${sha}\nA <a@x>\n2026-01-01T00:00:00Z\n${parents}\nmessage\0`;
 const stored = (...parents: string[]): string => ['tree 1', ...parents.map((parent) => `parent ${parent}`), 'author A', '', 'parent of nothing', ''].join('\n');
+/** Git's answer to `cat-file -e` for a commit that it does not hold. */
+const HAS = `cat-file -e ${ABSENT}`;
 const REFS = `for-each-ref --contains=${CUT} refs/warp/`;
 const SHALLOW = 'rev-parse --is-shallow-repository';
 const LOCATE = 'rev-parse --path-format=absolute --git-path shallow';
@@ -85,7 +90,7 @@ describe('one commit', () => {
       [REFS]: `refs/warp/todos/coverage/head\n${WRITER}\n`,
     });
     expect((await adapter.getNodeInfo(CUT)).parents).toEqual([ABSENT]);
-    const refusal = { code: 'E_SHALLOW_HISTORY', cut: { commit: CUT, parent: ABSENT, ref: WRITER }, repair: `git fetch --unshallow <remote> ${WRITER}` };
+    const refusal = { code: 'E_SHALLOW_HISTORY', cut: { commit: CUT, parent: ABSENT, ref: WRITER }, repair: `git fetch --unshallow --refmap= <remote> ${WRITER}` };
     await expect(adapter.getNodeInfo(ABSENT)).rejects.toMatchObject(refusal);
     await expect(adapter.showNode(ABSENT)).rejects.toMatchObject(refusal);
   });
@@ -154,7 +159,7 @@ describe('a first-parent log', () => {
     const stream = await adapter.logNodesStream({ ref: TIP, format: COMMIT_LOG_FORMAT, firstParent: true });
     await expect(async () => {
       for await (const { parents } of new GitLogParser().parse(stream)) { seen.push([...parents]); }
-    }).rejects.toMatchObject({ code: 'E_SHALLOW_HISTORY', cut: { ref: null }, repair: 'git fetch --unshallow <remote>' });
+    }).rejects.toMatchObject({ code: 'E_SHALLOW_HISTORY', cut: { ref: null }, repair: 'git fetch --unshallow --refmap= <remote> <ref>' });
     expect(seen).toEqual([[CUT], [ABSENT]]);
   });
 
@@ -200,21 +205,53 @@ describe('ancestry', () => {
   });
 
   it('refuses a no that the cut can cause, and keeps one that the reverse order proves', async () => {
-    const cut = { [ask]: NO, [SHALLOW]: 'true\n', [ends]: `${CUT}\n`, [`cat-file -p ${CUT}`]: stored(ABSENT), [REFS]: 'refs/warp/todos/coverage/head\n' };
+    const cut = { [ask]: NO, [SHALLOW]: 'true\n', [ends]: `${CUT}\n`, [`cat-file -p ${CUT}`]: stored(ABSENT), [HAS]: NO, [REFS]: 'refs/warp/todos/coverage/head\n' };
     await expect(scripted({ ...cut, [back]: NO }).adapter.isAncestor(OTHER, TIP))
       .rejects.toMatchObject({ code: 'E_SHALLOW_HISTORY', cut: { commit: CUT, parent: ABSENT, ref: 'refs/warp/todos/coverage/head' } });
     expect(await scripted({ ...cut, [back]: '' }).adapter.isAncestor(OTHER, TIP)).toBe(false);
+  });
+
+  it('goes on below a cut whose parent the repository holds, and walks from each parent once', async () => {
+    const below = `rev-list --max-parents=0 ${ABSENT}`;
+    const question = `merge-base --is-ancestor ${OTHER} ${ABSENT}`;
+    // Two ends name the same parent.
+    const held = {
+      [ask]: NO, [SHALLOW]: 'true\n', [ends]: `${CUT}\n${OLDEST}\n`, [`cat-file -p ${CUT}`]: stored(ABSENT), [`cat-file -p ${OLDEST}`]: stored(ABSENT),
+      [HAS]: '', [below]: `${ABSENT}\n`, [`cat-file -p ${ABSENT}`]: stored(),
+    };
+    expect(await scripted({ ...held, [question]: '' }).adapter.isAncestor(OTHER, TIP)).toBe(true);
+    const no = scripted({ ...held, [question]: NO });
+    expect(await no.adapter.isAncestor(OTHER, TIP)).toBe(false);
+    expect(no.ran.filter((command) => command === below)).toHaveLength(1);
+  });
+});
+
+describe('the ref to fetch', () => {
+  const message = DEFAULT_COMMIT_MESSAGE_CODEC.encodePatch({
+    kind: 'patch', graph: 'todos', writer: 'alice', lamport: 1, patchHandle: new AssetHandle('asset:1'), schema: 2, storage: createGitCasPatchStorage({ encrypted: false }),
+  });
+  const patch = ['tree 1', `parent ${ABSENT}`, 'author A', '', message].join('\n');
+  const FORK = 'refs/warp/archive/writers/z';
+
+  it.each([
+    ['the ref that the patch was written to, not the first one', `${FORK}\n${WRITER}\n`, WRITER],
+    ['a ref that the clone has, when it does not have that one', `refs/warp/archive/coverage/head\n${FORK}\n`, FORK],
+    ['the ref of the patch, when no ref reaches the cut', '', WRITER],
+  ])('is %s', async (_name, refs, ref) => {
+    const { adapter } = scripted({ ...PRESENT, [`show -s ${CUT}`]: shown(CUT), [`cat-file -p ${CUT}`]: patch, [`show -s ${ABSENT}`]: MISSING, [REFS]: refs });
+    await adapter.getNodeInfo(CUT);
+    await expect(adapter.getNodeInfo(ABSENT)).rejects.toMatchObject({ cut: { commit: CUT, parent: ABSENT, ref } });
   });
 });
 
 it('finds the cut of the writers of one graph for doctor and the coverage anchor', async () => {
   const roots = 'rev-list --max-parents=0 --glob=refs/warp/todos/writers/*';
-  const { adapter } = scripted({ [SHALLOW]: 'true\n', [roots]: `${OLDEST}\n${CUT}\n`, [`cat-file -p ${OLDEST}`]: stored(), [`cat-file -p ${CUT}`]: stored(ABSENT), [REFS]: WRITER });
+  const { adapter } = scripted({ [SHALLOW]: 'true\n', [roots]: `${OLDEST}\n${CUT}\n`, [`cat-file -p ${OLDEST}`]: stored(), [`cat-file -p ${CUT}`]: stored(ABSENT), [HAS]: NO, [REFS]: WRITER });
   const refusal = await adapter.writerHistoryCut('todos');
   expect(refusal).toBeInstanceOf(ShallowHistoryError);
   expect(refusal?.message).toBe(
     `This repository is a shallow clone. The history of ${WRITER} is cut at commit ${CUT}, whose parent ${ABSENT} was not fetched. `
-      + `Run "git fetch --unshallow <remote> ${WRITER}", then try again.`,
+      + `Run "git fetch --unshallow --refmap= <remote> ${WRITER}", then try again.`,
   );
   expect(await scripted({ [SHALLOW]: 'false' }).adapter.writerHistoryCut('todos')).toBeNull();
 });

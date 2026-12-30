@@ -132,10 +132,9 @@ export default class GitConePatchFeedAdapter extends ConePatchFeedPort {
     writerId: string,
     range: ConePatchVisitRange,
   ): Promise<ConeWriterDivergedObstruction | null> {
-    const chain = await this.#chain(range);
-    const walk = this.#walk(chain, { lane, writerId, ...range });
+    const walk = this.#walk(await this.#chain(range), { lane, writerId, ...range });
     if (walk.end !== range.fromSha && range.fromSha !== null) {
-      return new ConeWriterDivergedObstruction({ writerId, foldedSha: range.fromSha, tipSha: range.toSha });
+      return await this.#diverged(writerId, { ...range, fromSha: range.fromSha });
     }
     await this.#visitPending(walk.pending.reverse(), writerId, range);
     return null;
@@ -202,13 +201,33 @@ export default class GitConePatchFeedAdapter extends ConePatchFeedPort {
       return null;
     }
     const chain = await this.#chainOrNullOnMissingRevision(range);
-    if (chain === null) {
-      return new ConeWriterDivergedObstruction({ writerId, foldedSha: range.fromSha, tipSha: range.toSha });
-    }
-    const walk = this.#walk(chain, { lane, writerId, ...range });
-    return walk.end === range.fromSha
+    return chain !== null && this.#walk(chain, { lane, writerId, ...range }).end === range.fromSha
       ? null
-      : new ConeWriterDivergedObstruction({ writerId, foldedSha: range.fromSha, tipSha: range.toSha });
+      : await this.#diverged(writerId, range);
+  }
+
+  /**
+   * The chain does not extend the folded commit. A commit that the repository does not hold
+   * can also be below the cut of a shallow clone (#1677), and Git gives an empty log for both.
+   * So the whole chain is read then, and that read raises a `ShallowHistoryError` at a cut.
+   */
+  async #diverged(writerId: string, range: ConeAncestryRange): Promise<ConeWriterDivergedObstruction> {
+    if (!await this.#holds(range.fromSha)) {
+      await this.#chain({ ...range, fromSha: null });
+    }
+    return new ConeWriterDivergedObstruction({ writerId, foldedSha: range.fromSha, tipSha: range.toSha });
+  }
+
+  async #holds(sha: string): Promise<boolean> {
+    try {
+      await this.#history.getNodeInfo(sha);
+      return true;
+    } catch (raw) {
+      if (isMissingRevisionError(raw)) {
+        return false;
+      }
+      throw raw;
+    }
   }
 
   async #chainOrNullOnMissingRevision(range: ConeAncestryRange): Promise<Map<string, GraphNode> | null> {

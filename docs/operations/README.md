@@ -431,14 +431,16 @@ Do not move an authoritative writer ref backward without an isolated rehearsal, 
 The repository is a shallow clone (`git fetch --depth` or `git clone --depth`), and the read or write needs a patch below its cut ([#1677](https://github.com/git-stunts/git-warp/issues/1677)). The error names the last commit that the clone has, the parent that it does not have, and the command that fetches the rest. Put your remote in place of `<remote>`:
 
 ```bash
-git fetch --unshallow <remote> refs/warp/<lane>/writers/<writer>
+git fetch --unshallow --refmap= <remote> refs/warp/<lane>/writers/<writer>
 ```
 
-The command moves no local ref. `git warp doctor` reports the same cut as the `whole-history` finding, with the code `HISTORY_SHALLOW`.
+Keep the empty refmap option of this command. With it, the command moves no local ref. Without it, Git also updates the refs that `remote.<remote>.fetch` maps. If that refspec starts with `+`, for example `+refs/warp/*:refs/warp/*`, Git moves the writer ref back to the one of the remote, and the patches that you did not push are lost.
+
+`git warp doctor` reports the same cut as the `whole-history` finding, with the code `HISTORY_SHALLOW`.
 
 A shallow clone can still do what does not need the older patches:
 
-- read from a checkpoint above the cut, or from a cone basis that came with the clone;
+- read from a checkpoint or a cone basis that came with the clone and is not older than the cut;
 - answer a sync request for patches above the cut;
 - write as a `Warp` writer, when the clone also has the cone basis and the allocation floor of that writer.
 
