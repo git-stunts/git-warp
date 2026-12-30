@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type CloverReport from './CloverReport.ts';
+import type CoverageReport from './CoverageReport.ts';
+import type SourceCode from './SourceCode.ts';
 import TouchedFileCoverage from './TouchedFileCoverage.ts';
 import type TouchedLines from './TouchedLines.ts';
 
@@ -11,7 +12,7 @@ const TABLE_HEADER = Object.freeze([
 const NONE = 'none';
 
 /**
- * The touched-line coverage table that a pull request body needs (AGENTS.md, "Refactor Gates").
+ * The touched-line coverage table of a change (AGENTS.md, "Refactor Gates").
  *
  * Each touched file in the coverage report gets one row. A touched file outside the report
  * (a port, a script, a test, a document) is listed by path, for separate evidence.
@@ -26,15 +27,20 @@ export default class TouchedLineTable {
     Object.freeze(this);
   }
 
-  static from(touched: TouchedLines, report: CloverReport): TouchedLineTable {
+  static from(touched: TouchedLines, report: CoverageReport, sourceOf: (path: string) => SourceCode): TouchedLineTable {
     const rows: TouchedFileCoverage[] = [];
     const outside: string[] = [];
     for (const path of touched.paths()) {
       const file = report.fileFor(path);
       if (file === null) outside.push(path);
-      else rows.push(TouchedFileCoverage.of(file, touched.linesOf(path)));
+      else rows.push(TouchedFileCoverage.of(file, sourceOf(path), touched.linesOf(path)));
     }
     return new TouchedLineTable(rows, outside);
+  }
+
+  /** The files with a touched line or branch that has no coverage. */
+  get incompleteRows(): readonly TouchedFileCoverage[] {
+    return this.rows.filter((row) => !row.complete);
   }
 
   toMarkdown(): string {
@@ -45,12 +51,11 @@ export default class TouchedLineTable {
     if (this.rows.length === 0) return ['No touched file is in the coverage report.', ''];
     const touched = this.rows.reduce((sum, row) => sum + row.touchedLines.length, 0);
     const covered = this.rows.reduce((sum, row) => sum + row.coveredLines.length, 0);
-    const incomplete = this.rows.filter((row) => !row.complete).length;
     return [
       ...TABLE_HEADER,
       ...this.rows.map((row) => tableRow(row)),
       '',
-      `Touched lines covered: ${covered}/${touched}. Files with uncovered touched lines or branches: ${incomplete}.`,
+      `Touched lines covered: ${covered}/${touched}. Files with uncovered touched lines or branches: ${this.incompleteRows.length}.`,
       '',
     ];
   }

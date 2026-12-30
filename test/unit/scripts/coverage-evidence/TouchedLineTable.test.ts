@@ -1,33 +1,34 @@
 import { describe, expect, it } from 'vitest';
 
-import CloverReport from '../../../../scripts/coverage-evidence/CloverReport.ts';
+import CoverageReport from '../../../../scripts/coverage-evidence/CoverageReport.ts';
+import SourceCode from '../../../../scripts/coverage-evidence/SourceCode.ts';
 import TouchedLines from '../../../../scripts/coverage-evidence/TouchedLines.ts';
 import TouchedLineTable from '../../../../scripts/coverage-evidence/TouchedLineTable.ts';
+import reportJson from './reportJson.ts';
 
 // Oracle: AGENTS.md "Refactor Gates". Each touched line of a file in the coverage report is
 // mapped onto the report; touched files outside the report are listed for separate evidence.
 
-const CLOVER = `<?xml version="1.0" encoding="UTF-8"?>
-<coverage generated="1" clover="3.2.0"><project timestamp="1" name="All files">
-  <file name="Value.ts" path="/app/src/domain/Value.ts">
-    <line num="1" count="1" type="stmt"/>
-    <line num="2" type="method" name="value" count="0"/>
-    <line num="3" count="2" type="cond" truecount="1" falsecount="1"/>
-    <line num="4" count="0" type="stmt"/>
-    <line num="5" count="0" type="stmt"/>
-    <line num="6" count="0" type="stmt"/>
-    <line num="9" count="0" type="stmt"/>
-  </file>
-  <file name="Whole.ts" path="/app/src/domain/Whole.ts">
-    <line num="1" count="3" type="stmt"/>
-    <line num="2" count="1" type="cond" truecount="2" falsecount="0"/>
-  </file>
-  <file name="Comments.ts" path="/app/src/domain/Comments.ts">
-    <line num="10" count="1" type="stmt"/>
-  </file>
-</project></coverage>`;
+const statement = (line: number, hits: number) => [line, 0, null, hits] as const;
+const REPORT = reportJson({
+  '/app/src/domain/Value.ts': {
+    statements: [statement(1, 1), statement(3, 2), ...[4, 5, 6, 9].map((line) => statement(line, 0))],
+    branches: [{ type: 'if', at: statement(3, 2), arms: [statement(3, 2), 0] }],
+  },
+  '/app/src/domain/Whole.ts': {
+    statements: [statement(1, 3), statement(2, 1)],
+    branches: [{ type: 'if', at: statement(2, 1), arms: [statement(2, 1), 1] }],
+  },
+  '/app/src/domain/Comments.ts': { statements: [statement(10, 1)] },
+});
 
 const TRACKED_PATHS = new Set(['src/domain/Value.ts', 'src/domain/Whole.ts', 'src/domain/Comments.ts']);
+
+const sourceOf = (path: string) => new SourceCode(path, 'code;\n'.repeat(10));
+
+function table(touched: TouchedLines): TouchedLineTable {
+  return TouchedLineTable.from(touched, CoverageReport.fromJson(REPORT, TRACKED_PATHS), sourceOf);
+}
 
 function diff(files: Record<string, string>): string {
   return Object.entries(files)
@@ -45,7 +46,7 @@ const TOUCHED = TouchedLines.fromUnifiedDiff(diff({
 
 describe('TouchedLineTable', () => {
   it('maps the touched executable lines of each reported file onto its coverage', () => {
-    const rows = TouchedLineTable.from(TOUCHED, CloverReport.fromXml(CLOVER, TRACKED_PATHS)).rows;
+    const rows = table(TOUCHED).rows;
 
     expect(rows.map((row) => row.path)).toEqual(['src/domain/Comments.ts', 'src/domain/Value.ts', 'src/domain/Whole.ts']);
     expect(rows[1]).toMatchObject({
@@ -59,13 +60,17 @@ describe('TouchedLineTable', () => {
     expect(rows[0]?.complete).toBe(true);
   });
 
+  it('names the files with an uncovered touched line or branch', () => {
+    expect(table(TOUCHED).incompleteRows.map((row) => row.path)).toEqual(['src/domain/Value.ts']);
+  });
+
   it('lists touched files that the coverage report does not include', () => {
-    expect(TouchedLineTable.from(TOUCHED, CloverReport.fromXml(CLOVER, TRACKED_PATHS)).outsideReport)
+    expect(table(TOUCHED).outsideReport)
       .toEqual(['CHANGELOG.md', 'src/ports/ClockPort.ts']);
   });
 
   it('prints a Markdown table with compressed uncovered ranges and the outside list', () => {
-    expect(TouchedLineTable.from(TOUCHED, CloverReport.fromXml(CLOVER, TRACKED_PATHS)).toMarkdown()).toBe([
+    expect(table(TOUCHED).toMarkdown()).toBe([
       '| File | Touched executable lines | Covered | Uncovered lines | Touched branches |',
       '| --- | ---: | ---: | --- | --- |',
       '| `src/domain/Comments.ts` | 0 | 0 | none | none |',
@@ -85,7 +90,7 @@ describe('TouchedLineTable', () => {
   it('says so when no touched file is in the report', () => {
     const touched = TouchedLines.fromUnifiedDiff(diff({ 'README.md': '@@ -1 +1 @@\n-x\n+y' }));
 
-    expect(TouchedLineTable.from(touched, CloverReport.fromXml(CLOVER, TRACKED_PATHS)).toMarkdown()).toBe([
+    expect(table(touched).toMarkdown()).toBe([
       'No touched file is in the coverage report.',
       '',
       'Touched files outside the coverage report:',

@@ -11,6 +11,7 @@ const TAG = 'v21.0.0';
 const GENERATE = 'scripts/release-changelog/GenerateReleaseChangelog.ts';
 const CHECK = 'scripts/release-changelog/CheckReleaseChangelog.ts';
 const GATE = 'scripts/release-changelog/CheckChangelogEdits.ts';
+const BODY = 'scripts/release-changelog/CheckPullRequestChangelog.ts';
 const COMPOSE = 'scripts/release-pr/ComposeReleasePullRequest.ts';
 
 let branch: ReleaseBranch;
@@ -40,6 +41,7 @@ describe('entry scripts', () => {
     [GENERATE, 'usage: GenerateReleaseChangelog.ts --tag vX.Y.Z'],
     [CHECK, 'usage: CheckReleaseChangelog.ts --tag vX.Y.Z'],
     [GATE, 'usage: CheckChangelogEdits.ts --branch'],
+    [BODY, 'usage: CheckPullRequestChangelog.ts --event'],
     [COMPOSE, 'usage: ComposeReleasePullRequest.ts --tag vX.Y.Z'],
   ])('%s runs under Node without a build and names its arguments', async (script, usage) => {
     const child = branch.run(process.execPath, [join(ROOT, script)]);
@@ -47,6 +49,34 @@ describe('entry scripts', () => {
     expect(child.status).toBe(1);
     expect(child.stderr).toContain(usage);
     expect(await branch.command(script)).toMatchObject({ status: 1, stdout: '', stderr: expect.stringContaining(usage) });
+  });
+});
+
+// Oracle: git-stunts/git-warp#1644. The check gives the generator's answer for the same body.
+describe('CheckPullRequestChangelog.ts', () => {
+  const checkBody = (body: string | null) => {
+    branch.write('event.json', JSON.stringify({ pull_request: { number: 7, body } }));
+    return branch.command(BODY, '--event', 'event.json');
+  };
+
+  it.each([
+    ['## Changelog\n\nFixed: A page.\nAdded: A name.\n', 'entries: 2'],
+    ['## Changelog\r\n\r\nnone\r\n', 'entries: 0'],
+    ['## Summary\n\nText.\n', 'no "## Changelog" section'],
+    [null, 'no "## Changelog" section'],
+  ])('accepts the body %j', async (body, answer) => {
+    expect(await checkBody(body)).toMatchObject({ status: 0, stdout: expect.stringContaining(answer), stderr: '' });
+  });
+
+  it('refuses a body that the generator refuses, and names the line', async () => {
+    const body = '## Changelog\n\n### Fixed\n\n- A page.\n';
+    const checked = await checkBody(body);
+
+    expect(checked).toMatchObject({ status: 1, stdout: '' });
+    expect(checked.stderr).toContain('pull request #7: the changelog line "### Fixed" is not "<Section>: <text>"');
+    branch.merge(7, body);
+    branch.git('merge', '--quiet', 'main');
+    expect(await generate()).toMatchObject({ status: 1, stderr: checked.stderr });
   });
 });
 

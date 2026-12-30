@@ -369,10 +369,6 @@ they do not repeat these rules.
   explicitly delegated that authority by name. The grant is recorded on GitHub. Do not
   record a ruling that grants one to yourself, and do not treat an offer to
   record one as a delegation.
-- Before you push for review, run `git fetch origin`. If `origin/main` has
-  commits that the branch does not contain, merge it into the branch with a
-  merge commit. If `origin/main` is already an ancestor, no merge is needed.
-  Report any conflicts and how you resolved them.
 - Locks follow the maintainer's global rule (`~/.claude/CLAUDE.md`, "Shared
   resources"). Locks protect scoped assets only. Work in your own isolated
   worktree needs no lock. Take a lock when you share a worktree or a Docker
@@ -398,16 +394,42 @@ they do not repeat these rules.
 - Size the review to the risk. A docs-only or test-only PR needs a Baker Street
   triage case. A PR that changes runtime semantics, persistence, the wire
   format, the public surface, or security needs a standard case. A PR that
-  changes only tooling, CI, or scripts needs a focused case. The merge gate
-  requires a current case decision READY and green CI for the exact head to be
-  merged. After new commits, reassess the case and record which head it covers.
-- A review approval carries to a new head when the new commits only merge
-  `main` without a conflict resolution: the change against the merge base is
-  the same (`git diff $(git merge-base origin/main <head>) <head>` has the same
-  `git patch-id --stable` at both heads). Record the carry in a PR comment that
-  names both heads and the patch id. Only CI must rerun. Any other new commit
-  needs a new review of the new head.
-- `main` uses a GitHub merge queue (#1231): up to five pull requests build
+  changes only tooling, CI, or scripts needs a focused case.
+
+### Merging
+
+The maintainer's instruction of 2026-12-30: "stack the trains, do whatever you
+need to in order to speed this up. your primary job is to keep this moving fast
+but safe." #1644 records it with these rules:
+
+1. **One run.** The six required checks are green in one CI run of the exact
+   head, and the latest `Pull Request Body` and `PR Issue Reference` runs of the
+   pull request are green. An edit of the title or body starts only those two.
+   GitHub does not require them, so look at them before each merge.
+2. **Stacking.** Ready changes can be combined on one train branch by merge
+   commits. One CI run and one review of the combination cover all of them. A
+   reviewed change with the same `git patch-id --stable` in the train needs no
+   new review.
+3. **`main` moved.** A green head needs no new CI run when `main` and the change
+   share no file, the merge has no conflict, and a trial merge passes the static
+   checks and the tests of the changed area. The CI run of `main` tests the
+   merged tree. If it fails, its repair comes before every other merge. In all
+   other cases, merge `main` into the branch with a merge commit and run CI
+   again. Report each conflict and how you resolved it. This rule is for an admin
+   merge by the coordinator. A change in the merge queue always gets a queue run.
+4. **Review.** Each change has one independent review, with the decision READY.
+   After a repair, the same reviewer checks the difference. A merge of `main`
+   without a conflict needs no new review.
+5. **Review bots advise.** Repair a valid finding or open an issue for it, and
+   resolve its thread. A stale request for changes does not block.
+6. **Evidence.** CI is the record for coverage and package size. A PR body does
+   not repeat the numbers.
+
+[`docs/operations/README.md`](docs/operations/README.md#where-each-check-runs)
+says where each check runs.
+
+- The merge queue is the other way to merge, for a merge without admin rights.
+  `main` uses a GitHub merge queue (#1231): up to five pull requests build
   and merge together, by merge commit, once each head is green
   (`HEADGREEN`). The CI and link-check workflows run on `merge_group`. Add a
   ready pull request to the queue with GitHub's `enqueuePullRequest`
@@ -470,60 +492,20 @@ they do not repeat these rules.
     import or a comment, or deletes a branch, guard, call, or export that
     remaining code depended on. A file that only loses unused code, or only
     changes imports or comments, does not count.
-  - Measure with the CI coverage report of the exact head. The
-    `coverage-threshold` job runs the unit suite, plus the few integration
-    files that `scripts/RunCoverageTests.ts` names, and uploads
-    `coverage/clover.xml`, `coverage/coverage-summary.json` and
-    `coverage/measured-commit.txt` as the artifact `coverage-<head SHA>`. After
-    CI finishes on the head, run
-    `npm run coverage:touched -- --head <full SHA> --pr <N>` on the host. It
-    downloads that artifact, maps each touched line from `git diff -U0` against
-    the merge base onto `clover.xml`, and prints the per-file table for the PR
-    body. It refuses, and never falls back to another head's report, when the
-    artifact is missing or expired, names another SHA, records another measured
-    commit, or comes from a `coverage-threshold` job that did not succeed. If
-    the job is still running, wait. If it failed, fix the failure (a threshold
-    failure included) and push, or rerun the job when the failure was flaky.
-    The refusals are listed in `docs/operations/coverage.md`. A local full `npm run test:coverage` is not required.
-    Targeted per-file coverage runs in Docker stay allowed for quick checks,
-    but they are not gate evidence for the default report. Coverage that only
-    the full integration suite gives does not count. List each counted file
-    and its numbers in the PR body. The table maps added and changed lines
-    only. For each deleted branch, guard, call, or export that remaining code
-    depended on, also map the surviving lines that it guarded or fed, even when
-    the same file or PR adds other lines, and name the test that shows their
-    behavior after the deletion. These lines count as touched; they do not go
-    to a debt issue.
-  - The default report includes `src/**/*.ts`, but excludes `src/ports/**/*.ts`
-    and `src/**/*.d.ts`. Scripts and tests are outside its include pattern.
-    List excluded touched files and their evidence in the PR body. For executable
-    code, including runtime code in ports, scripts or test support, use a
-    separate Docker coverage report from the same unit harness with explicit
-    include and exclude patterns. Map its touched lines and record its command
-    and report path. Vitest excludes registered setup files even when coverage
-    patterns include them. For this separate report, replace each affected
-    setup-file registration with a wrapper that imports the original file;
-    preserve setup order and behavior, include the original file in coverage,
-    and verify that its executable lines appear in the report. Registered test
-    files are also excluded. To measure one, make a temporary byte-identical
-    copy beside it with a name outside the test include patterns. Select only
-    a temporary registered test wrapper that imports that copy. Include the
-    copy in coverage, verify its executable lines, and map them back by line
-    number and source hash. Preserve relative imports, setup, test selection,
-    and behavior; this method is invalid if the changed file identity changes
-    behavior. Otherwise move executable helpers to an ordinary module and
-    measure that module. Remove temporary copies and wrappers after the run.
-    The Docker image holds only tracked files, so pass each temporary wrapper,
-    copy, and config to `scripts/run-in-docker.sh` with `--import-file`.
-    Register a setup-file wrapper in a separate temporary Vitest config passed
-    with `--config`; never edit `vitest.config.ts` for these reports.
-    Do not change the ratchet for these reports. For declarations with no
-    executable lines, record coverage as not applicable and cite the relevant
-    type checks. For test assertions, also record the intended behavior,
-    diagnostic assertion failure and passing run. This oracle evidence does
-    not replace executable-line coverage, and assertion execution does not
-    prove its oracle. Full-integration-only coverage still does not count.
-    Missing instrumentation leaves the coverage gate unmet.
+  - CI measures `src/`. The `coverage-threshold` job maps each added or changed
+    line of the change onto its merged coverage report, writes the table to its
+    job summary, and fails when an executable line or a branch has no coverage.
+    Coverage that only the full integration suite gives does not count. Do not
+    copy the table into the PR body. `npm run coverage:touched -- --head <full
+    SHA> --pr <N>` prints the table of an earlier head again.
+  - CI does not see a deletion. For each deleted branch, guard, call, or export
+    that remaining code depended on, name in the PR body the test that shows the
+    behavior after the deletion. The surviving lines that it guarded or fed
+    count as touched; they do not go to a debt issue.
+  - The report excludes `src/ports/**/*.ts`, `src/**/*.d.ts`, scripts and tests.
+    Executable code there has the same `100%` rule: each new branch has a unit
+    test that fails without it. When you are not sure, measure the file with a
+    targeted coverage run in Docker. Never edit `vitest.config.ts` for that run.
   - The gate covers touched lines. Older uncovered lines in a counted file go to
     a debt issue, not into the slice.
 - Run an SSJS scorecard on every slice. Until an automated scorecard exists, use a manual checklist and require all green on touched files:
@@ -563,8 +545,7 @@ they do not repeat these rules.
   - `npm run typecheck`
 - Full coverage runs on CI, in the `coverage-threshold` job, for every change
   that is not docs-only. Do not run a full `npm run test:coverage` locally to
-  get gate evidence; read the CI artifact of the exact head with
-  `npm run coverage:touched`. A targeted run of a few files in Docker is
+  get gate evidence. A targeted run of a few files in Docker is
   allowed for a quick check.
 - Coverage ratchet policy:
   - Only `npm run test:coverage` and `npm run coverage:ratchet-from-ci` are
@@ -577,14 +558,13 @@ they do not repeat these rules.
     `coverage-threshold` job succeeded. Raising the ratchet is optional. The
     PR author runs it on the PR branch after `coverage-threshold` succeeds on
     the head, and commits the change as a new commit. That commit is a new
-    head, so the touched-line table must come from the new head's artifact.
+    head, so CI runs again.
   - Targeted or ad hoc coverage runs must not rewrite `vitest.config.ts`.
 - Critical multi-writer regression suite: `test/unit/domain/WarpGraph.noCoordination.test.js`.
 - Package payload: the limits in `scripts/package-payload/PackagePayloadPolicy.ts`
   (unpacked bytes, packed bytes, and entry count) are a budget that every PR
-  shares. Before you open a PR, run
-  `bash scripts/run-in-docker.sh npm run check:package-payload` and state the
-  deltas in the PR body. PR CI fails over the limit (the packed-consumer
+  shares. `bash scripts/run-in-docker.sh npm run check:package-payload` prints
+  the current numbers. PR CI fails over the limit (the packed-consumer
   step of `type-firewall-docker`, the BATS cases in the
   `test-attachment-bats` lane of `test-node (22)`, and `preflight` on release PRs). Do not raise the limit. A PR that does not fit
   waits for headroom or frees bytes itself.
@@ -593,7 +573,7 @@ they do not repeat these rules.
   `LICENSE`, `NOTICE`) skips the integration, BATS, Bun, Deno, and coverage
   jobs and runs only the unit tests that name a changed document
   (`scripts/ci/CiTestPlan.ts`). Pushes to `main`, tags, and merge-queue runs
-  always run every job. The four `coverage-shard` jobs run the unit suite
+  always run every job. The six `coverage-shard` jobs run the unit suite
   once per change, and `coverage-threshold` merges their reports. PR jobs
   measure the pull request head. Merge-queue jobs measure the queue head.
   A docs-only PR runs its selected units in `test-docs-units`. A document

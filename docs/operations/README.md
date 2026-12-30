@@ -548,9 +548,38 @@ In `.github/workflows/ci.yml` the same steps name the `docker` Buildx driver. Th
 
 The three macOS cells of `.github/workflows/cross-platform-admission.yml` (Node, Bun and Deno) run on a self-hosted runner with the labels `self-hosted`, `macOS` and `mac-node` when the event is trusted. Trusted events are `push`, `merge_group`, `workflow_dispatch`, and a `pull_request` whose head branch is in this repository and whose author is an `OWNER`, `MEMBER` or `COLLABORATOR`. Every other event, including every fork pull request, uses GitHub's hosted `macos-latest` runner. The `runs-on` expression makes this choice from event data only, so no step of a pull request can change it. A fork pull request can still edit the workflow file; the repository requires approval for workflow runs from all external contributors (`approval_policy: all_external_contributors`), and that approval is the control for that case. The workflow keeps `permissions: contents: read` and does not use `pull_request_target`. Two ephemeral runners serve these cells, `mac-node` and `mac-node-2`, and each runner executes a single job at any moment, because agents also run Docker on the same host. The three macOS cells of one run can therefore use both runners, and a cell that finds both busy waits for one to free up. A cell on a self-hosted runner does not restore or save the Actions npm cache: the `cache` and `package-manager-cache` inputs of `setup-node` are on only when `runner.environment` is `github-hosted`. Each runner keeps the npm cache of its user between jobs, so `npm ci` reads packages from the local disk and still checks each one against `package-lock.json`. With the Actions cache on, each cell downloaded and unpacked an archive of that whole directory (2.4 GB when measured on 2026-12-22), which took 112 to 211 s and kept one CPU core of the host busy. To stop using the self-hosted runners, remove both from the repository settings: queued trusted cells then wait for a runner with those labels, so also revert the `runs-on` expression. `test/unit/scripts/admission-runner-policy.test.ts` pins the expression and the trust rule.
 
+## Where each check runs
+
+A pull request needs one full CI run for each head. The `CI` workflow starts when a pull request to `main` opens, reopens or gets a new commit. An edit of the title or body starts only `Pull Request Body` and `PR Issue Reference`. Do not add the `edited` event to `CI`, and do not skip its jobs on that event: GitHub counts a skipped required job as passed. `test/unit/scripts/ci-workflow-events.test.ts` pins these rules. GitHub sends the same `edited` event when the base branch of a pull request changes, so a pull request that you retarget to `main` has no required checks until you push a commit, or close and reopen it. If gate 4k failed only because of the body, edit the body and choose **Re-run failed jobs** on the `CI` run.
+
+| Place | Checks |
+| --- | --- |
+| pre-commit | scan of the staged files for machine-local paths, ESLint of the staged files, TypeScript policy check |
+| pre-push | scan of the outgoing objects for machine-local paths |
+| each pull request | static gates, unit tests with coverage, touched-line gate, integration, BATS, Bun, Deno, packed package and its size, links, issue reference, body gates, Axio observation |
+| a pull request that changes their inputs | performance comparison, platform matrix |
+| merge queue | the full CI, links, platform matrix |
+| each push to `main` | the full CI without the touched-line gate, links, platform matrix, performance comparison |
+| nightly | scale tests |
+| release | the full CI on the tag, the release preflight, and a successful performance comparison of the exact `main` commit |
+
+_Table 1. The place of each check._
+
+Three workflows are not required checks and cost runner time on each pull request. Their place comes from the runs up to 2026-12-30:
+
+| Workflow | Measured | Place |
+| --- | --- | --- |
+| `performance.yml` | About 5 min in one job; 5 failures in 1,622 runs. The latest was a heap ratio of 1.254 against a limit of 1.250. Run 50985013710 failed because `scripts/` did not compile. | Push to `main`, by hand, and pull requests that change the measurement, its limits or corpus, or the locked dependencies. No later push cancels a run on `main`, because a release needs the result of its exact commit. |
+| `cross-platform-admission.yml` | 9 jobs of 28 to 105 s, median 5 min for the run; 24 failures in 373 runs. In 8 of the 9 that were examined, a macOS cell for the self-hosted runner was cancelled before its first step. Run 50985013759 failed because `scripts/` did not compile. | Push to `main`, merge queue, by hand, and pull requests that change an infrastructure adapter, the verifier or the locked dependencies. |
+| `axio-shadow.yml` | About 1 min; it only observes. | Each new head and each submitted or dismissed review, not an edit. |
+
+_Table 2. Workflows that are not required checks._
+
+The two compile errors are of the same head, and its `CI` run was green, because the compiler step in `type-firewall-static` had `continue-on-error`. Gates 1 and 1b now compile the source, the scripts and the tests, and a type error fails `type-firewall`. No step of `CI` may use `continue-on-error`.
+
 ## Superseded CI runs
 
-A new push to a pull request cancels the older CI run of that pull request, and the new run waits until the cancelled run has ended. A cancelled run ends only when none of its jobs still has to run. For this reason no job in `.github/workflows/ci.yml` uses `always()`: such a job also runs in a cancelled run, and it first waits for a runner. The aggregate jobs `type-firewall`, `test-node (22)` and `coverage-threshold` use `!cancelled()`. They run, and fail, when a job they need failed or was skipped. In a cancelled run they end at once with the conclusion `cancelled`, which does not pass a required check. Before this rule, a cancelled run kept the next run waiting for 114 s on average and 474 s at most (22 cancelled runs among 100 pull request runs, measured on 2026-12-22), and for 10 min 30 s in run 50985421466. `test/unit/scripts/ci-test-lanes.test.ts` pins the rule.
+A new push to a pull request cancels the older CI run of that pull request, and the new run waits until the cancelled run has ended. A cancelled run ends only when none of its jobs still has to run. For this reason no job in `.github/workflows/ci.yml` uses `always()`: such a job also runs in a cancelled run, and it first waits for a runner. The aggregate jobs `type-firewall`, `test-node (22)` and `coverage-threshold` use `!cancelled()`. They run, and fail, when a job they need failed or was skipped. `test-bun` and `test-deno` also use it, so they run their tests, and are not skipped, when the test plan failed. In a cancelled run they end at once with the conclusion `cancelled`, which does not pass a required check. Before this rule, a cancelled run kept the next run waiting for 114 s on average and 474 s at most (22 cancelled runs among 100 pull request runs, measured on 2026-12-22), and for 10 min 30 s in run 50985421466. `test/unit/scripts/ci-test-lanes.test.ts` pins the rule.
 
 ## See also
 

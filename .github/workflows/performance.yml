@@ -1,8 +1,19 @@
+# Runs on each push to main, by hand, and on a pull request only when it changes a path below:
+# the measurement, its limits and corpus, or the locked dependencies. It is not a required
+# check. See "Where each check runs" in docs/operations/README.md (#1644).
 name: Performance
 
 on:
   pull_request:
     branches: [main]
+    paths:
+      - '.github/workflows/performance.yml'
+      - 'benchmarks/v19/**'
+      - 'docker/Dockerfile.performance-comparison*'
+      - 'fixtures/v18/retained-substrate-medium/**'
+      - 'package-lock.json'
+      - 'scripts/performance/**'
+      - 'scripts/v18-to-v19/performance/**'
   push:
     branches: [main]
   workflow_dispatch:
@@ -22,9 +33,11 @@ permissions:
   actions: read
   contents: read
 
+# Each push to main compares its own range, and a release needs the result of its exact commit,
+# so a later push must not cancel it.
 concurrency:
-  group: performance-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: performance-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   compare:
