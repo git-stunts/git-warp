@@ -315,6 +315,18 @@ describe('TeeBuffer source failure with items still to read', () => {
     await Promise.all([near.return(), fast.return()]);
     expect([buffer.size, source.pulled, source.closed]).toEqual([0, 5, 0]);
   });
+
+  it('closes the source one time when every branch retires just before the failure', async () => {
+    const source = new FailingSource(4, rejects);
+    const buffer = new TeeBuffer(source);
+    const [fast, slow] = [new TeeBranch(buffer), new TeeBranch(buffer)];
+    await readTimes(fast, 4);
+
+    await Promise.all([fast.return(), slow.return(), fast.return(), slow.return()]);
+    expect([buffer.size, source.pulled, source.closed]).toEqual([0, 4, 1]);
+    expect(await slow.next()).toEqual({ value: undefined, done: true });
+    expect(source.pulled).toBe(4);
+  });
 });
 
 /** Lets microtasks run. The await of the call itself is the first one. */
