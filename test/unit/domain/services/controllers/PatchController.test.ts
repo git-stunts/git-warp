@@ -8,6 +8,7 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import PatchController from '../../../../../src/domain/services/controllers/PatchController.ts';
+import { PatchDiscovery } from '../../../../../src/domain/services/controllers/PatchDiscovery.ts';
 import VersionVector from '../../../../../src/domain/crdt/VersionVector.ts';
 import Patch from '../../../../../src/domain/types/Patch.ts';
 import WarpState from '../../../../../src/domain/services/state/WarpState.ts';
@@ -729,13 +730,15 @@ describe('PatchController', () => {
   // ────────────────────────────────────────────────────────────────────────
 
   describe('_loadWriterPatches()', () => {
-    it.each([null, ''])('returns no patches and reads no commit when the writer ref answers %j', async (reply) => {
+    it.each([null, ''])('returns no patches and asks for no chain walk when the writer ref answers %j', async (reply) => {
+      using walk = vi.spyOn(PatchDiscovery.prototype, 'loadPatchChainFromSha');
       const persistence = (host['_persistence'] as ReturnType<typeof createMockPersistence>);
       persistence.readRef.mockResolvedValue(reply);
 
       const result = await ctrl._loadWriterPatches('alice');
 
       expect(result).toEqual([]);
+      expect(walk).not.toHaveBeenCalled();
       expect(persistence.getNodeInfo).not.toHaveBeenCalled();
     });
 
