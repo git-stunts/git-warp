@@ -8,6 +8,7 @@
  */
 
 import WarpError from '../errors/WarpError.ts';
+import HookErrorCodes from './HookErrorCodes.ts';
 import type HookPathPort from '../../ports/HookPathPort.ts';
 
 export interface FsAdapter {
@@ -161,7 +162,7 @@ export class HookInstaller {
    *
    * @param repoPath - Path to git repo
    * @param opts - Install options
-   * @throws {WarpError} If the strategy is not recognized
+   * @throws {WarpError} If the strategy is not recognized, or would lose an existing hook
    */
   async install(repoPath: string, { strategy }: { strategy: InstallStrategy }): Promise<InstallResult> {
     const hooksDir = await this._resolveHooksDir(repoPath);
@@ -169,6 +170,7 @@ export class HookInstaller {
     const template = this._loadTemplate();
     const stamped = this._stampVersion(template);
 
+    this._refuseUnreadableHook(hookPath, strategy);
     this._ensureDir(hooksDir);
 
     if (strategy === 'install') {
@@ -192,10 +194,22 @@ export class HookInstaller {
     );
   }
 
+  /** Refuses an existing hook that cannot be read: no strategy could keep it or back it up (#1656). */
+  private _refuseUnreadableHook(hookPath: string, strategy: InstallStrategy): void {
+    if (this._readFile(hookPath) === null && this._fs.existsSync(hookPath)) {
+      throw hookWouldBeLost(hookPath, strategy, 'unreadable');
+    }
+  }
+
   /**
-   * Writes a fresh hook file with no pre-existing content.
+   * Writes a fresh hook file with no pre-existing content. The caller chose this from an earlier status, and a
+   * hook can have come since, so an existing hook is refused (#1656).
    */
   private _freshInstall(hookPath: string, content: string): InstallResult {
+    const { kind } = classifyExistingHook(this._readFile(hookPath));
+    if (kind !== 'none') {
+      throw hookWouldBeLost(hookPath, 'install', kind);
+    }
     this._fs.writeFileSync(hookPath, content, { mode: 0o755 });
     this._fs.chmodSync(hookPath, 0o755);
     return {
@@ -211,6 +225,9 @@ export class HookInstaller {
   private _upgradeInstall(hookPath: string, stamped: string): InstallResult {
     const existing = this._readFile(hookPath);
     const classification = classifyExistingHook(existing);
+    if (classification.kind === 'foreign') {
+      throw hookWouldBeLost(hookPath, 'upgrade', classification.kind);
+    }
 
     if (classification.appended === true) {
       const updated = replaceDelimitedSection(existing as string, stamped);
@@ -319,6 +336,15 @@ export class HookInstaller {
       this._fs.mkdirSync(dirPath, { recursive: true });
     }
   }
+}
+
+/** The refusal of a strategy that would overwrite an existing hook with no backup. */
+function hookWouldBeLost(hookPath: string, strategy: InstallStrategy, existing: string): WarpError {
+  return new WarpError(
+    `The strategy '${strategy}' would overwrite the hook at ${hookPath}`,
+    HookErrorCodes.E_HOOK_WOULD_BE_LOST,
+    { context: { hookPath, strategy, existing } },
+  );
 }
 
 /**

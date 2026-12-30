@@ -1,7 +1,10 @@
 import { writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import nodePath, { join } from 'node:path';
 import { CborCodec, GitRefAdapter } from '@git-stunts/git-cas';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { checkHooksInstalled } from '../../../../bin/cli/commands/doctor/checksAux.ts';
+import { CODES } from '../../../../bin/cli/commands/doctor/codes.ts';
+import { createHookInstaller } from '../../../../bin/cli/shared.ts';
 import AssetHandle from '../../../../src/domain/storage/AssetHandle.ts';
 import WritePublicationProbe from '../../../../src/domain/services/write/WritePublicationProbe.ts';
 import { buildTrustRecordRef, buildWriterRef } from '../../../../src/domain/utils/RefLayout.ts';
@@ -12,6 +15,7 @@ import GitTimelineHistoryAdapter from '../../../../src/infrastructure/adapters/G
 import GitTrustChainAdapter from '../../../../src/infrastructure/adapters/GitTrustChainAdapter.ts';
 import GitWritePublicationHistoryAdapter from '../../../../src/infrastructure/adapters/GitWritePublicationHistoryAdapter.ts';
 import NodeCryptoAdapter from '../../../../src/infrastructure/adapters/NodeCryptoAdapter.ts';
+import PlumbingHookPathAdapter from '../../../../src/infrastructure/adapters/PlumbingHookPathAdapter.ts';
 import { DEFAULT_COMMIT_MESSAGE_CODEC } from '../../../../src/infrastructure/adapters/TrailerCommitMessageCodecAdapter.ts';
 import { createGitCasPatchStorage } from '../../../../src/ports/CommitMessageCodecPort.ts';
 import { ATTEMPT, chainedAttemptRecord } from '../../../helpers/ScriptedWriterChain.ts';
@@ -215,10 +219,14 @@ describe('the identity of a commit when git-warp reads it from the configuration
     const from = await twoCommits();
     const starts = commitStarts(from.plumbing);
     const damaged = join(from.path, 'damaged-config');
-    await writeFile(damaged, '[user');
+    await writeFile(damaged, '[user\n');
     vi.stubEnv('GIT_CONFIG_GLOBAL', damaged);
 
-    await expect(commitTree(from)).rejects.toMatchObject({ details: { code: 128 } });
+    const committed = commitTree(from);
+    await expect(committed).rejects.toMatchObject({ details: { code: 128 } });
+    await expect(committed).rejects.toThrow(
+      `Could not read the Git identity (git config --get author.name). Git command failed with code 128: fatal: bad config line 1 in file ${damaged}`,
+    );
     expect(starts()).toBe(0);
   });
 });
@@ -236,5 +244,19 @@ describe('git-cas on the plumbing of git-warp (#1041)', { timeout: TIMEOUT_MS },
       await refs.close();
     }
     expect(git(path, ['symbolic-ref', alias])).toBe(ref);
+  });
+});
+
+describe('the hooks check of the doctor (#1656)', { timeout: TIMEOUT_MS }, () => {
+  it.each(ENDINGS)('gives no answer about a hook when its read ended by $name', async (ending) => {
+    const { path, plumbing } = await twoCommits();
+    const hookPaths = new PlumbingHookPathAdapter({ plumbing, path: nodePath });
+    const installer = createHookInstaller(hookPaths);
+    await installer.install(path, { strategy: 'install' });
+    git(path, ['config', 'core.hooksPath', 'team-hooks']);
+    await expect(checkHooksInstalled({ hookPaths, repoPath: path })).resolves.toMatchObject({ code: CODES.HOOKS_MISSING });
+    endEach(plumbing, 'rev-parse', ending);
+
+    await expect(checkHooksInstalled({ hookPaths, repoPath: path })).resolves.toMatchObject({ status: 'fail', code: CODES.CHECK_INTERNAL_ERROR });
   });
 });

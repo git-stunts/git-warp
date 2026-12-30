@@ -1,80 +1,54 @@
-import { describe, it, expect, vi } from 'vitest';
+import { homedir } from 'node:os';
 import path from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { GitPlumbing } from '../../../../src/infrastructure/adapters/gitErrorClassification.ts';
+import { openDefaultGitPlumbing } from '../../../../src/infrastructure/adapters/GitPlumbingRuntimeAdapter.ts';
 import PlumbingHookPathAdapter from '../../../../src/infrastructure/adapters/PlumbingHookPathAdapter.ts';
-import type { GitPlumbing, CollectableStream } from '../../../../src/infrastructure/adapters/gitErrorClassification.ts';
+import { disposeWarpFixtures, git, repository } from '../../../helpers/WarpWriteFixture.ts';
 
-function buildEmptyStream(): CollectableStream {
-  return {
-    async *[Symbol.asyncIterator]() {
-      yield new Uint8Array(0);
-    },
-    async collect() {
-      return Buffer.alloc(0);
-    },
-  };
+afterEach(disposeWarpFixtures);
+
+async function hooksDirOf(repo: string): Promise<string> {
+  return await new PlumbingHookPathAdapter({ plumbing: await openDefaultGitPlumbing(repo), path }).resolveHooksDir(repo);
 }
 
-function buildAdapter(execute: GitPlumbing['execute']): PlumbingHookPathAdapter {
-  const plumbing: GitPlumbing = {
-    emptyTree: '4b825dc642cb6eb9a060e54bf8d69288fbee4904',
-    execute,
-    async executeStream() {
-      return buildEmptyStream();
-    },
-  };
-  return new PlumbingHookPathAdapter({
-    plumbing,
-    path,
-  });
-}
+describe('PlumbingHookPathAdapter on real Git', () => {
+  it('gives the hooks of the Git directory when core.hooksPath is not set', async () => {
+    const repo = await repository();
 
-describe('PlumbingHookPathAdapter', () => {
-  it('uses core.hooksPath when set to an absolute path', async () => {
-    const execute = vi.fn(async ({ args }: { args: string[] }) => {
-      if (args[0] === 'config') {
-        return '/custom/hooks\n';
-      }
-      throw new Error('unexpected call');
-    });
-    const adapter = buildAdapter(execute);
-
-    await expect(adapter.resolveHooksDir('/repo')).resolves.toBe('/custom/hooks');
-    expect(execute).toHaveBeenCalledWith({ args: ['config', '--get', 'core.hooksPath'] });
+    expect(await hooksDirOf(repo)).toBe(path.join(repo, '.git', 'hooks'));
   });
 
-  it('resolves relative core.hooksPath against repo root', async () => {
-    const execute = vi.fn(async ({ args }: { args: string[] }) => {
-      if (args[0] === 'config') {
-        return 'my-hooks\n';
-      }
-      throw new Error('unexpected call');
-    });
-    const adapter = buildAdapter(execute);
+  it.each([
+    ['an absolute path', '/custom/hooks', () => '/custom/hooks'],
+    ['a path in the repository', 'team-hooks', (repo: string) => path.join(repo, 'team-hooks')],
+    ['a path in the home directory (#1656)', '~/team-hooks', () => path.join(homedir(), 'team-hooks')],
+  ])('follows core.hooksPath with %s', async (_name, configured, expected) => {
+    const repo = await repository();
+    git(repo, ['config', 'core.hooksPath', configured]);
 
-    await expect(adapter.resolveHooksDir('/repo')).resolves.toBe('/repo/my-hooks');
+    expect(await hooksDirOf(repo)).toBe(expected(repo));
   });
 
-  it('falls back to git-dir hooks when core.hooksPath is unset', async () => {
-    const execute = vi.fn(async ({ args }: { args: string[] }) => {
-      if (args[0] === 'config') {
-        throw new Error('missing');
-      }
-      if (args[0] === 'rev-parse') {
-        return '.git\n';
-      }
-      throw new Error('unexpected call');
-    });
-    const adapter = buildAdapter(execute);
+  it('gives the shared hooks of a linked worktree, where Git runs them (#1656)', async () => {
+    const repo = await repository();
+    git(repo, ['commit', '--quiet', '--allow-empty', '-m', 'first']);
+    const linked = path.join(repo, 'linked');
+    git(repo, ['worktree', 'add', '--quiet', '--detach', linked]);
 
-    await expect(adapter.resolveHooksDir('/repo')).resolves.toBe('/repo/.git/hooks');
+    expect(await hooksDirOf(linked)).toBe(git(repo, ['rev-parse', '--path-format=absolute', '--git-path', 'hooks']));
   });
+});
 
-  it('falls back to repo .git/hooks when git-dir lookup also fails', async () => {
-    const execute = vi.fn(async () => {
-      throw new Error('missing');
-    });
-    const adapter = buildAdapter(execute);
+describe('PlumbingHookPathAdapter without an answer of Git (#1656)', () => {
+  it.each([null, 1, 128])('rejects and guesses no directory after the exit code %s', async (code) => {
+    const failure = Object.assign(new Error('no answer'), { details: { code } });
+    const plumbing: GitPlumbing = {
+      emptyTree: '4b825dc642cb6eb9a060e54bf8d69288fbee4904',
+      execute: vi.fn().mockRejectedValue(failure),
+      executeStream: vi.fn(),
+    };
 
-    await expect(adapter.resolveHooksDir('/repo')).resolves.toBe('/repo/.git/hooks');
+    await expect(new PlumbingHookPathAdapter({ plumbing, path }).resolveHooksDir('/repo')).rejects.toBe(failure);
   });
 });

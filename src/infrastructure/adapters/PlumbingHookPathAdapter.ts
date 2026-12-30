@@ -2,16 +2,8 @@ import type { GitPlumbing } from './GitTimelineHistoryAdapter.ts';
 import HookPathPort from '../../ports/HookPathPort.ts';
 
 type PathUtils = {
-  join(...segments: string[]): string;
   resolve(...segments: string[]): string;
 };
-
-function resolveHooksPath(customPath: string, repoPath: string, pathUtils: PathUtils): string {
-  if (customPath.startsWith('/')) {
-    return customPath;
-  }
-  return pathUtils.resolve(repoPath, customPath);
-}
 
 export default class PlumbingHookPathAdapter extends HookPathPort {
   private readonly _plumbing: GitPlumbing;
@@ -29,35 +21,12 @@ export default class PlumbingHookPathAdapter extends HookPathPort {
     this._path = path;
   }
 
+  /**
+   * Git itself names the directory that it runs hooks from: it applies `core.hooksPath`, expands `~` in it, and
+   * finds the shared directory of a linked worktree. When Git gives no answer, this rejects (#1656).
+   */
   override async resolveHooksDir(repoPath: string): Promise<string> {
-    const customPath = await this._configGet(this._plumbing, 'core.hooksPath');
-    if (customPath !== null && customPath.length > 0) {
-      return resolveHooksPath(customPath, repoPath, this._path);
-    }
-
-    const gitDir = await this._gitDir(this._plumbing);
-    if (gitDir !== null && gitDir.length > 0) {
-      return this._path.join(this._path.resolve(repoPath, gitDir), 'hooks');
-    }
-
-    return this._path.join(repoPath, '.git', 'hooks');
-  }
-
-  private async _configGet(plumbing: GitPlumbing, key: string): Promise<string | null> {
-    try {
-      const value = await plumbing.execute({ args: ['config', '--get', key] });
-      return value.trim();
-    } catch {
-      return null;
-    }
-  }
-
-  private async _gitDir(plumbing: GitPlumbing): Promise<string | null> {
-    try {
-      const value = await plumbing.execute({ args: ['rev-parse', '--git-dir'] });
-      return value.trim();
-    } catch {
-      return null;
-    }
+    const hooksDir = await this._plumbing.execute({ args: ['rev-parse', '--git-path', 'hooks'] });
+    return this._path.resolve(repoPath, hooksDir.trim());
   }
 }

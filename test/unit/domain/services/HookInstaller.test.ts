@@ -230,6 +230,35 @@ describe('HookInstaller.install', () => {
     expect(result.backupPath).toBeUndefined();
   });
 
+  const FOREIGN = '#!/bin/sh\necho "team"\n';
+  it.each([
+    ['install', 'foreign', FOREIGN],
+    ['install', 'ours', `${FOREIGN}\n${STAMPED}`],
+    ['upgrade', 'foreign', FOREIGN],
+  ] as const)("the strategy '%s' refuses to overwrite a hook that is %s (#1656)", async (strategy, existing, content) => {
+    const hookPath = '/repo/.git/hooks/post-merge';
+    const { installer, fs } = makeInstaller({ '/tmpl/post-merge.sh': TEMPLATE, [hookPath]: content });
+
+    await expect(installer.install('/repo', { strategy }))
+      .rejects.toMatchObject({ code: 'E_HOOK_WOULD_BE_LOST', context: { hookPath, strategy, existing } });
+    expect(readStoredString(fs, hookPath)).toBe(content);
+  });
+
+  it.each(['install', 'upgrade', 'append', 'replace'] as const)(
+    "the strategy '%s' refuses a hook that it cannot read (#1656)", async (strategy) => {
+      const hookPath = '/repo/.git/hooks/post-merge';
+      const { installer, fs } = makeInstaller({ '/tmpl/post-merge.sh': TEMPLATE, [hookPath]: FOREIGN });
+      fs.readFileSync.mockImplementation((file) => {
+        if (file === hookPath) { throw Object.assign(new Error('EACCES'), { code: 'EACCES' }); }
+        return TEMPLATE;
+      });
+
+      await expect(installer.install('/repo', { strategy }))
+        .rejects.toMatchObject({ code: 'E_HOOK_WOULD_BE_LOST', context: { existing: 'unreadable' } });
+      expect(fs.writeFileSync).not.toHaveBeenCalled();
+    },
+  );
+
   it('throws on unsupported strategy', async () => {
     const { installer } = makeInstaller({
       '/tmpl/post-merge.sh': TEMPLATE,
