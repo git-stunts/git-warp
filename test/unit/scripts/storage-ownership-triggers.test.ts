@@ -28,6 +28,7 @@ function tree(files: Readonly<Record<string, string>>): string {
   }
   mkdirSync(join(root, 'bin'), { recursive: true });
   mkdirSync(join(root, 'scripts'), { recursive: true });
+  mkdirSync(join(root, 'src', 'domain'), { recursive: true });
   mkdirSync(join(root, 'src', 'ports'), { recursive: true });
   return root;
 }
