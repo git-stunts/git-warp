@@ -83,4 +83,16 @@ describe('whole-tree scan with triggers', () => {
       'src/domain/port.ts exposes raw storage capability writeBlob',
     ]);
   });
+
+  it('finds a script and a package entry point that open plumbing themselves (#1041)', () => {
+    const root = tree({
+      'scripts/migration/open.ts': "import Plumbing from '@git-stunts/plumbing';\n",
+      'testing.ts': "import Store from '@git-stunts/git-cas';\nexport const store = await Store.open();\n",
+    });
+    expect(findStorageOwnershipViolations(root)).toEqual([
+      'scripts/migration/open.ts imports what opens plumbing; use openGitPlumbing',
+      'testing.ts imports @git-stunts/git-cas outside the storage adapter composition root',
+      'testing.ts lets git-cas open plumbing; give it openGitPlumbing',
+    ]);
+  });
 });
