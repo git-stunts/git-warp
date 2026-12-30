@@ -1,4 +1,5 @@
 import GraphReferenceError from '../errors/GraphReferenceError.ts';
+import OwnedReferenceClosure from '../graph/reference/OwnedReferenceClosure.ts';
 import OwnershipFact from '../graph/reference/OwnershipFact.ts';
 
 /**
@@ -11,18 +12,21 @@ export default class OwnedReferenceStateObstruction {
   readonly fact: OwnershipFact;
   readonly factCount: number;
 
-  constructor(fields: { readonly fact: OwnershipFact; readonly factCount: number }) {
+  readonly closure: OwnedReferenceClosure;
+
+  constructor(fields: { readonly fact: OwnershipFact; readonly factCount: number; readonly closure?: OwnedReferenceClosure }) {
     if (!(fields.fact instanceof OwnershipFact) || !Number.isSafeInteger(fields.factCount) || fields.factCount < 1) {
       throw new GraphReferenceError('An owned-reference state obstruction needs an owned fact and a positive fact count', 'E_GRAPH_REFERENCE_INVALID');
     }
     this.fact = fields.fact;
     this.factCount = fields.factCount;
+    this.closure = fields.closure ?? OwnedReferenceClosure.NOT_RETAINED;
     Object.freeze(this);
   }
 
   describe(): string {
     return `Stored state holds ${String(this.factCount)} owned graph reference fact(s), first ${this.fact.attachment.toString()}; `
-      + 'owned graph reference admission is closed until referenced manifests are retained (#821)';
+      + `owned graph reference admission is closed ${this.closure.because}`;
   }
 
   /** The typed error a throwing API reports for this obstruction. */

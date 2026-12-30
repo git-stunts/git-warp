@@ -1,5 +1,6 @@
 import GitWarpBraidHologramMember from './GitWarpBraidHologramMember.ts';
 import WarpError from '../errors/WarpError.ts';
+import ReferenceAdmissionPolicy from '../services/ReferenceAdmissionPolicy.ts';
 import type WarpState from '../services/state/WarpState.ts';
 
 export type GitWarpBraidHologramFields = {
@@ -30,12 +31,12 @@ export default class GitWarpBraidHologram {
 
   /** Deterministically materializes the shared braid projection. */
   materializeFrom(basis?: WarpState): WarpState {
-    let materialized = this.members[0]?.payload.replay(basis);
+    let materialized = this.members[0]?.payload.replay(basis, ReferenceAdmissionPolicy.CURRENT);
     if (materialized === undefined) {
       throw new WarpError('braid hologram requires materializable members', 'E_VALIDATION');
     }
     for (const member of this.members.slice(1)) {
-      materialized = materialized.join(member.payload.replay(basis));
+      materialized = materialized.join(member.payload.replay(basis, ReferenceAdmissionPolicy.CURRENT));
     }
     return materialized;
   }

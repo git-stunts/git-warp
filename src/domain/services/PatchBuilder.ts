@@ -75,7 +75,7 @@ type PatchBuilderOptions = {
   logger?: LoggerPort;
   assetStorage?: AssetStoragePort;
   removalGuard?: SharedDotRemovalGuard;
-  /** The owned-reference activation gate (#819); closed unless #821 opens it. */
+  /** The owned-reference gate of the host (#819, #1643); a closed gate when absent. */
   referenceActivation?: OwnedReferenceActivation;
 };
 
@@ -148,7 +148,7 @@ export class PatchBuilder {
       clearProperty: (id, key) => { this.clearProperty(id, key); },
     });
     this._references = new PatchBuilderReferenceRuntime({
-      graphName: this._graphName, activation: options.referenceActivation ?? OwnedReferenceActivation.CURRENT,
+      graphName: this._graphName, activation: OwnedReferenceActivation.orClosed(options.referenceActivation),
       getSnapshotState: () => this._getSnapshotState(), getWriteBasis: () => this._removalBasis,
       addedInWrite: (element) => this._nodesAdded.has(element) || this._edgesAdded.has(element),
       removedInWrite: (element) => this._nodesRemoved.has(element) || this._edgesRemoved.has(element),

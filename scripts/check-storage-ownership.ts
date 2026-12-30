@@ -103,7 +103,7 @@ export function forbiddenPlumbingOpenings(
         stores.add(local);
       }
     }
-    if (opensStore(node, stores)) {
+    if (loadsStore(node) || opensStore(node, stores)) {
       violations.add(`${relativePath} lets git-cas open plumbing; give it openGitPlumbing`);
     }
     ts.forEachChild(node, visit);
@@ -120,7 +120,13 @@ function importsPlumbingOpener(node: ts.Node): boolean {
   if (ts.isImportDeclaration(node)) {
     return importedValues(node).some(({ imported }) => !PASSIVE_PLUMBING_EXPORTS.has(imported));
   }
-  return ts.isCallExpression(node) || (ts.isExportDeclaration(node) && !node.isTypeOnly);
+  return ts.isCallExpression(node) || (ts.isExportDeclaration(node) && !exportsTypesOnly(node));
+}
+
+/** `export type { … }`, or `export { type … }` with `type` on each name. `export *` passes on every value. */
+function exportsTypesOnly({ isTypeOnly, exportClause }: ts.ExportDeclaration): boolean {
+  return isTypeOnly || (exportClause !== undefined && ts.isNamedExports(exportClause) &&
+    exportClause.elements.every((element) => element.isTypeOnly));
 }
 
 /** The value bindings of an import. The default and the namespace have the names `default` and `*`. */
@@ -141,13 +147,30 @@ function importedValues(node: ts.ImportDeclaration): readonly { readonly importe
     .map((element) => ({ imported: (element.propertyName ?? element.name).text, local: element.name.text }))];
 }
 
-/** `Store.open`, or `namespace.default.open`: git-cas opens plumbing itself there. */
+/** `import('@git-stunts/git-cas')`. It is refused whole, because the store can then reach `open` by any name. */
+function loadsStore(node: ts.Node): boolean {
+  return ts.isCallExpression(node) && importedModuleName(node) === '@git-stunts/git-cas';
+}
+
+/** `Store.open`, `Store['open']`, or `namespace.default.open`: git-cas opens plumbing itself there. */
 function opensStore(node: ts.Node, stores: ReadonlySet<string>): boolean {
-  if (!ts.isPropertyAccessExpression(node) || node.name.text !== 'open') {
+  if (!isMemberAccess(node) || memberName(node) !== 'open') {
     return false;
   }
-  const owner = ts.isPropertyAccessExpression(node.expression) ? node.expression.expression : node.expression;
+  const owner = isMemberAccess(node.expression) ? node.expression.expression : node.expression;
   return ts.isIdentifier(owner) && stores.has(owner.text);
+}
+
+function isMemberAccess(node: ts.Node): node is ts.PropertyAccessExpression | ts.ElementAccessExpression {
+  return ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node);
+}
+
+/** The name in `owner.name` or `owner['name']`, or `null` when the name is computed. */
+function memberName(node: ts.PropertyAccessExpression | ts.ElementAccessExpression): string | null {
+  if (ts.isPropertyAccessExpression(node)) {
+    return node.name.text;
+  }
+  return ts.isStringLiteralLike(node.argumentExpression) ? node.argumentExpression.text : null;
 }
 
 export function forbiddenStorageModulePlacement(
@@ -302,7 +325,7 @@ function importedModuleName(node: ts.Node): string | null {
   }
   if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
     const argument = node.arguments[0];
-    return argument !== undefined && ts.isStringLiteral(argument) ? argument.text : null;
+    return argument !== undefined && ts.isStringLiteralLike(argument) ? argument.text : null;
   }
   return null;
 }

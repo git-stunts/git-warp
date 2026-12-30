@@ -4,7 +4,9 @@ import {
   compareStrings,
   maxPatchLamport,
 } from './strandShared.ts';
+import { hydrateReferenceAttach } from '../PatchHydrator.ts';
 import type { PatchBuilder } from '../PatchBuilder.ts';
+import type ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
 import type Patch from '../../types/Patch.ts';
 import type { PatchCommitResult } from '../../types/PatchCommitResult.ts';
 import type {
@@ -27,6 +29,8 @@ type StrandAdmittedIntent = StrandQueuedIntent & {
 };
 
 type WarpRuntime = {
+  /** The host's owned-reference policy, for queued intents that a tick publishes (#1643). */
+  readonly _referenceAdmission: ReferenceAdmissionPolicy;
   _patchInProgress: boolean;
   _maxObservedLamport: number;
   _stateDirty: boolean;
@@ -181,11 +185,17 @@ export default class StrandIntentService {
 
   /**
    * Sequentially commit all admitted intents to the overlay patch chain.
+   * An intent can come from a host with another policy, so each one passes
+   * owned-reference admission before the first one is published (#1643).
    */
   async commitAdmittedQueuedIntents(
     descriptor: StrandDescriptor,
     admitted: StrandAdmittedIntent[],
   ): Promise<StrandCommittedTickSummary> {
+    for (const intent of admitted) {
+      const ops = intent.patch.ops.map(hydrateReferenceAttach);
+      this._graph._referenceAdmission.requirePatch({ writer: intent.patch.writer, lamport: intent.patch.lamport, ops }, intent.intentId);
+    }
     let overlayHeadPatchSha = descriptor.overlay.headPatchSha ?? null;
     let overlayPatchCount = descriptor.overlay.patchCount;
     let maxLamport = await this._loadCurrentLamport(descriptor);

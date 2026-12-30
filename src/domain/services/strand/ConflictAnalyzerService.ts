@@ -53,7 +53,7 @@ export class ConflictAnalyzerService {
     if (patchFrames.length === 0) {
       return await this._emptyResult(resolvedCoordinate, request, diagnostics);
     }
-    attachReceipts(patchFrames);
+    attachReceipts(patchFrames, context.graph._referenceAdmission);
     const scanWindow = new ScanWindow({
       patchFrames, maxPatches: request.maxPatches, lamportCeiling: request.lamportCeiling, diagnostics,
     });

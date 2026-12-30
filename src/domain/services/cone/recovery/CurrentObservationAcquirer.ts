@@ -90,7 +90,7 @@ export default class CurrentObservationAcquirer {
     this.#store = options.store;
     this.#feed = options.feed;
     this.#scope = options.scope;
-    this.#admission = options.admission ?? ReferenceAdmissionPolicy.CURRENT;
+    this.#admission = ReferenceAdmissionPolicy.orClosed(options.admission);
     this.#directory = options.directory ?? SelectionDirectoryLayout.CURRENT;
     this.#derivation = options.scope instanceof LaneConeScope
       ? new FrontierDerivationService({

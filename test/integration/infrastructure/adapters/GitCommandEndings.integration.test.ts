@@ -154,6 +154,18 @@ describe('a mutating Git command that ends without an exit code of its own (#104
   });
 });
 
+describe('executeWithStatus() of the plumbing that git-warp opens (#1650)', { timeout: TIMEOUT_MS }, () => {
+  it.each(ENDINGS)('gives no status when the process ended by $name', async (ending) => {
+    const { plumbing, child } = await twoCommits();
+    const ask = async (oid: string) => await plumbing.executeWithStatus?.({ args: ['cat-file', '-e', oid] });
+    expect(await ask(child)).toMatchObject({ status: 0 });
+    expect(await ask('f'.repeat(child.length))).toMatchObject({ status: 1 });
+    endEach(plumbing, 'cat-file', ending);
+
+    await expect(ask(child)).rejects.toMatchObject({ details: { code: null } });
+  });
+});
+
 describe('the identity of a commit when git-warp reads it from the configuration (#1645)', { timeout: TIMEOUT_MS }, () => {
   /** The configuration of the repository is then the only identity. */
   function onlyRepositoryIdentity(): void {

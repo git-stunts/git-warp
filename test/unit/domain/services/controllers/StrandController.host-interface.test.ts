@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import StrandController, {
   type StrandHost,
 } from '../../../../../src/domain/services/controllers/StrandController.ts';
+import ReferenceAdmissionPolicy from '../../../../../src/domain/services/ReferenceAdmissionPolicy.ts';
 import { DEFAULT_COMMIT_MESSAGE_CODEC } from '../../../../../src/infrastructure/adapters/TrailerCommitMessageCodecAdapter.ts';
 import InMemoryGraphAdapter from '../../../../../test/helpers/InMemoryGraphAdapter.ts';
 import CryptoPort from '../../../../../src/ports/CryptoPort.ts';
@@ -70,6 +71,7 @@ function createStrandHost(): StrandHost {
       },
     },
     _onDeleteWithData: 'warn',
+    _referenceAdmission: ReferenceAdmissionPolicy.CURRENT,
   };
 }
 

@@ -1,10 +1,12 @@
 /**
  * A materialization cache entry written by an older runtime is never served.
  *
- * Descriptor schema 6 is the first whose property roots and replay basis
- * apply the node lifecycle visibility rule. An entry an older runtime wrote
- * under descriptor schema 5 holds state built without that rule, so the
- * current runtime must miss it and rebuild rather than reuse it.
+ * Schema 6 is the first whose property roots and replay basis apply the node
+ * lifecycle visibility rule. Schema 7 adds node-wide property clears. Schema 8
+ * is the first whose node and edge trie roots hold a removed dot dead on every
+ * element (#1120): a schema 7 trie can hold it live beside a replay basis that
+ * holds it dead. So the current runtime must miss an entry of an earlier
+ * schema, and a direct read of its bundle must require a rebuild.
  */
 import { describe, expect, it } from 'vitest';
 import MaterializationCoordinate from '../../../../src/domain/materialization/MaterializationCoordinate.ts';
@@ -70,7 +72,7 @@ describe('materialization cache entries across a descriptor schema bump', () => 
     await adapter.close();
   });
 
-  it.each([5, 6])('does not serve an entry written under descriptor schema %s', async (olderSchema) => {
+  it.each([5, 6, 7])('does not serve an entry written under descriptor schema %s', async (olderSchema) => {
     const cas = new InMemoryGitCasFacade({ history: new InMemoryGraphAdapter(), storage: new InMemoryBlobStorageAdapter() });
     const crypto = new NodeCryptoAdapter();
     const adapter = new GitCasMaterializationStoreAdapter({ cas, codec: defaultCodec, crypto, laneName: LANE });
@@ -78,8 +80,8 @@ describe('materialization cache entries across a descriptor schema bump', () => 
     const roots = await nodeAliveOnlyRoots(cas);
     const retained = await adapter.retain({ coordinate, roots, stateHash: null });
 
-    // Rewrite the entry as an older runtime left it: a schema 5 descriptor
-    // under the schema 5 key for the same lane and coordinate.
+    // Rewrite the entry as an older runtime left it: an older descriptor
+    // under the key of its schema for the same lane and coordinate.
     const descriptorPage = requireMember(cas.readBundleMembers(retained.bundle.toString()), 'meta/descriptor');
     cas.replaceStoredPage(descriptorPage, defaultCodec.encode({
       ...materializationDescriptorData({ coordinate, stateHash: null, laneName: LANE, roots }),
@@ -98,6 +100,10 @@ describe('materialization cache entries across a descriptor schema bump', () => 
 
     expect(cas.readCacheKeys(CACHE_NAMESPACE)).toEqual([olderKey]);
     expect(await adapter.acquireExact(coordinate)).toBeNull();
+    const later = new MaterializationCoordinate({ frontier: new Map([['writer-a', 'patch-b']]), ceiling: 6 });
+    expect(await adapter.acquireBestCompatiblePredecessor(later, () => Promise.resolve(true))).toBeNull();
+    const reader = new GitCasMaterializationSnapshotReader({ cas, codec: defaultCodec, crypto });
+    await expect(reader.readBasis(retained.bundle)).rejects.toMatchObject({ code: 'E_DERIVED_BASIS_REBUILD_REQUIRED' });
     await adapter.close();
   });
 });

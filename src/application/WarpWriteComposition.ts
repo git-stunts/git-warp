@@ -11,6 +11,7 @@ import RetentionStoreOpenError from '../domain/errors/RetentionStoreOpenError.ts
 import CapturedConeBasis from '../domain/services/cone/CapturedConeBasis.ts';
 import ConeBasisHead from '../domain/services/cone/ConeBasisHead.ts';
 import ConeLaneBasis from '../domain/services/cone/ConeLaneBasis.ts';
+import ReferenceAdmissionPolicy from '../domain/services/ReferenceAdmissionPolicy.ts';
 import ContentStagingAuthority from '../domain/services/ContentStagingAuthority.ts';
 import NodeIdMint from '../domain/services/NodeIdMint.ts';
 import ObservationCustodyService from '../domain/services/custody/ObservationCustodyService.ts';
@@ -314,9 +315,11 @@ async function openCone(fields: {
   });
   const store = new GitConeRecordStoreAdapter({ history: git.history, codec: ports.codec, random: ports.random, directory });
   const feed = new GitConePatchFeedAdapter({ history: git.history, journal: services.patchJournal, commitMessageCodec: ports.commitMessageCodec });
+  // The writer hosts of this composition take the production policy too; no option sets another one.
+  const admission = ReferenceAdmissionPolicy.CURRENT;
   return {
-    basis: ConeLaneBasis.ofLane({ lane: graph, directory, store, feed }),
-    strand: strandId => openGitStrandReadBasis({ graph, strandId, history: git.history, descriptors: services.strands, store, feed, directory }),
+    basis: ConeLaneBasis.ofLane({ lane: graph, directory, store, feed, admission }),
+    strand: strandId => openGitStrandReadBasis({ graph, strandId, history: git.history, descriptors: services.strands, store, feed, directory, admission }),
     descriptors: services.strands,
     release: async () => await services.materializations.close(),
   };

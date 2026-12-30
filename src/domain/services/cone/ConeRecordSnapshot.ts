@@ -40,8 +40,13 @@ export default class ConeRecordSnapshot {
     return this.#records.get(key.toString()) ?? null;
   }
 
+  /** The stored node record, or null when no operation has named the node. */
+  storedNode(nodeId: string): ConeNodeRecord | null {
+    return this.#typed(ConeRecordKey.forNode(nodeId), ConeNodeRecord);
+  }
+
   node(nodeId: string): ConeNodeRecord {
-    return this.#typed(ConeRecordKey.forNode(nodeId), ConeNodeRecord) ?? ConeNodeRecord.empty(nodeId);
+    return this.storedNode(nodeId) ?? ConeNodeRecord.empty(nodeId);
   }
 
   /** The stored edge record, or null when the edge has never been named. */

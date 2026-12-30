@@ -15,7 +15,12 @@ import type { RuntimeStorageRequest, RuntimeStorageServices } from '../../../src
 import { createTestRepo } from './helpers/setup.ts';
 
 const GRAPH = 'upgrade';
-const OLDER_DESCRIPTOR_SCHEMA_VERSION = 5;
+type OlderDescriptor = Readonly<{ schemaVersion: number; hasAdmissionEpoch: boolean }>;
+
+/** 19.1.0 wrote schema 5 without an admission epoch. */
+const SCHEMA_5: OlderDescriptor = { schemaVersion: 5, hasAdmissionEpoch: false };
+/** An unreleased v21 build wrote schema 7 with the current epoch (#1120). */
+const SCHEMA_7: OlderDescriptor = { schemaVersion: 7, hasAdmissionEpoch: true };
 const DESCRIPTOR_PATH = 'meta/descriptor';
 const REPLAY_BASIS_MEMBER = 'roots/replay-basis';
 const REPLAY_BASIS_ASSET = 'state.cbor';
@@ -69,10 +74,15 @@ function fullV5Bytes(repo: TestRepo, fullV6: Uint8Array): Uint8Array {
 }
 
 /**
- * Rewrites the head checkpoint as 19.1.0 left it: a schema 5 descriptor, a
- * full-v5 replay basis and the state hash of that basis.
+ * Rewrites the head checkpoint as 19.1.0 left it: an older descriptor, a
+ * full-v5 replay basis and the state hash of that basis. A schema 7 checkpoint
+ * keeps the current admission epoch, so only its descriptor schema is old.
  */
-async function forgeOlderCheckpoint(repo: TestRepo, checkpointSha: string): Promise<ForgedCheckpoint> {
+async function forgeOlderCheckpoint(
+  repo: TestRepo,
+  checkpointSha: string,
+  older: OlderDescriptor = SCHEMA_5,
+): Promise<ForgedCheckpoint> {
   const cas = ContentAddressableStore.createCbor({
     plumbing: repo.plumbing,
     chunking: { strategy: 'cdc' },
@@ -109,7 +119,8 @@ async function forgeOlderCheckpoint(repo: TestRepo, checkpointSha: string): Prom
     const legacyDescriptor = await cas.pages.put({
       source: repo.codec.encode({
         ...descriptor,
-        schemaVersion: OLDER_DESCRIPTOR_SCHEMA_VERSION,
+        schemaVersion: older.schemaVersion,
+        ...(older.hasAdmissionEpoch ? { basisAdmissionEpoch } : {}),
         stateHash: legacyHash,
       }),
     });
@@ -132,6 +143,7 @@ async function forgeOlderCheckpoint(repo: TestRepo, checkpointSha: string): Prom
         parents: [checkpointSha],
         message: DEFAULT_COMMIT_MESSAGE_CODEC.encodeCheckpoint({
           ...legacyMessage,
+          ...(older.hasAdmissionEpoch && currentEpoch !== undefined ? { basisAdmissionEpoch: currentEpoch } : {}),
           stateHash: legacyHash,
           bundleHandle: new BundleHandle(legacyRoot.handle.toString()),
         }),
@@ -159,7 +171,7 @@ function requireMember(members: ReadonlyArray<[string, string]>, path: string): 
   return member[1];
 }
 
-describe('API: checkpoint written before descriptor schema 6', () => {
+describe('API: checkpoint written under an earlier descriptor schema', () => {
   let repo: TestRepo | null = null;
 
   beforeEach(async () => {
@@ -170,7 +182,7 @@ describe('API: checkpoint written before descriptor schema 6', () => {
     await repo?.cleanup();
   });
 
-  it('refuses old state until explicit repair replays the lifecycle history', async () => {
+  it.each([SCHEMA_5, SCHEMA_7])('refuses schema $schemaVersion state until explicit repair replays the lifecycle history', async (older) => {
     if (repo === null) {
       throw new Error('Test repository is not initialized');
     }
@@ -181,7 +193,7 @@ describe('API: checkpoint written before descriptor schema 6', () => {
     await writer.materialize();
     await (await writer.createPatch()).addNode('n').commit();
     await writer.materialize();
-    const forged = await forgeOlderCheckpoint(repo, await writer.createCheckpoint());
+    const forged = await forgeOlderCheckpoint(repo, await writer.createCheckpoint(), older);
 
     // The forged checkpoint shows what resuming from it would show.
     expect(forged.visibleProps).toEqual([{ node: 'n', key: 'color', value: 'red' }]);

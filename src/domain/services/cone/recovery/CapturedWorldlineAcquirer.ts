@@ -82,7 +82,7 @@ export default class CapturedWorldlineAcquirer {
     this.#head = ConeBasisHead.forLane(options.lane);
     this.#store = options.store;
     this.#feed = options.feed;
-    this.#admission = options.admission ?? ReferenceAdmissionPolicy.CURRENT;
+    this.#admission = ReferenceAdmissionPolicy.orClosed(options.admission);
     this.#directory = options.directory ?? SelectionDirectoryLayout.CURRENT;
     this.#derivation = new FrontierDerivationService({
       lane: options.lane, store: options.store, feed: options.feed, admission: this.#admission, directory: this.#directory,

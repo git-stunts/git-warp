@@ -26,6 +26,7 @@ import { CborCodec, MAX_CBOR_DECODE_BYTES } from '../../../../src/infrastructure
 import ConeBasisHead from '../../../../src/domain/services/cone/ConeBasisHead.ts';
 import StoredConeBasis from '../../../../src/domain/services/cone/StoredConeBasis.ts';
 import SequenceRandomPort from '../../../helpers/SequenceRandomPort.ts';
+import { LAYOUT_9_GEOMETRY, LAYOUT_9_MARKER } from '../../../helpers/coneLayoutMarkers.ts';
 import SelectionDirectoryBucket from '../../../../src/domain/retained/SelectionDirectoryBucket.ts';
 import SelectionDirectoryLayout from '../../../../src/domain/retained/SelectionDirectoryLayout.ts';
 import { chunkOf, directoryRoots, entryOfChunk } from '../../../helpers/selectionDirectoryFixtures.ts';
@@ -419,7 +420,7 @@ describe('GitConeRecordStoreAdapter', () => {
     const layoutTwo = await history.writeBlob('git-warp cone record trie\nlayout 2: 16-way route digits, buckets of 32 records\n');
     await history.updateRef(HEAD, await history.writeTree([`100644 blob ${layoutTwo}\tlayout`]));
     await expect(store.readBasis(HEAD_OF_LANE)).rejects.toMatchObject({ code: 'E_CONE_LAYOUT_UNSUPPORTED' });
-    const otherLayout = await history.writeBlob('git-warp cone record trie\nlayout 9\n');
+    const otherLayout = await history.writeBlob('git-warp cone record trie\nlayout 10\n');
     await history.updateRef(HEAD, await history.writeTree([`100644 blob ${otherLayout}\tlayout`]));
     await expect(store.readBasis(HEAD_OF_LANE)).rejects.toMatchObject({ code: 'E_CONE_LAYOUT_UNSUPPORTED' });
     const layout = await history.writeBlob(CONE_TRIE_LAYOUT);
@@ -447,7 +448,7 @@ describe('GitConeRecordStoreAdapter', () => {
       + 'ordinal liveness selection blocks of 1024 ordinals in chunks of 65536\n');
     await history.updateRef(HEAD, await history.writeTree([`100644 blob ${frontier}\tfrontier`, `100644 blob ${layoutFive}\tlayout`]));
     await expect(store.readBasis(HEAD_OF_LANE)).rejects.toMatchObject({ code: 'E_CONE_LAYOUT_UNSUPPORTED' });
-    expect(CONE_TRIE_LAYOUT).toContain('layout 9: ');
+    expect(CONE_TRIE_LAYOUT).toContain('layout 10: ');
   });
 
   it('refuses a layout-6 head, which keeps rank-addressed directory pages instead of content-defined leaves (#1292), before v21.0.0', async () => {
@@ -460,6 +461,25 @@ describe('GitConeRecordStoreAdapter', () => {
     await history.updateRef(HEAD, await history.writeTree([`100644 blob ${frontier}\tfrontier`, `100644 blob ${layoutSix}\tlayout`]));
     await expect(store.readBasis(HEAD_OF_LANE)).rejects.toMatchObject({ code: 'E_CONE_LAYOUT_UNSUPPORTED' });
     expect(CONE_TRIE_LAYOUT).toContain('radix-4 selection directories');
+  });
+
+  it.each([
+    ['with the admission line', LAYOUT_9_MARKER],
+    ['without the admission line', LAYOUT_9_GEOMETRY],
+  ])('refuses a layout-9 head %s, which has no presence blocks (#1293), and reads no record', async (_name, marker) => {
+    // No release wrote layout 9, so the M3 ruling allows the archive-first operator recovery.
+    const { history, plumbing, store } = await fixture();
+    const published = await store.publishBasis(HEAD_OF_LANE, ConeBasis.empty(), null);
+    const kept = (await plumbing.execute({ args: ['ls-tree', published?.revision ?? ''] })).trim().split('\n').filter((entry) => !entry.endsWith('\tlayout'));
+    const layoutNine = await history.writeBlob(marker);
+    // The records entry names no object: a refusal that came after a read of the records would be another error.
+    const absent = `040000 tree ${await history.writeTree([])}\trecords`;
+    const head = await history.writeTree([...kept, `100644 blob ${layoutNine}\tlayout`, absent]);
+    await history.updateRef(HEAD, head);
+    const read = vi.spyOn(store, 'readRecords');
+    await expect(store.readBasis(HEAD_OF_LANE)).rejects.toMatchObject({ code: 'E_CONE_LAYOUT_UNSUPPORTED', context: { ref: HEAD, layout: marker } });
+    expect(read).not.toHaveBeenCalled();
+    expect((await plumbing.execute({ args: ['rev-parse', HEAD] })).trim()).toBe(head);
   });
 
   it('refuses an unreleased layout-7 head before it reads its records (#1347)', async () => {

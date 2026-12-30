@@ -49,12 +49,12 @@ export default class ConeFoldSession {
     /** How selection chunks and blocks cut ordinal segments (#816); the record trie stores only version 1. */
     readonly selection?: SelectionGeometry;
     readonly directory?: SelectionDirectoryLayout;
-    /** Owned-reference admission each fold runs before it reads records (#819, F-8); the production policy when absent. */
+    /** Owned-reference admission each fold runs before it reads records (#819, F-8); the closed policy when absent. */
     readonly admission?: ReferenceAdmissionPolicy;
   }) {
     this.selection = selectionGeometry(options.selection);
     this.directory = directoryLayout(options.directory);
-    this.admission = admissionPolicy(options.admission);
+    this.admission = ReferenceAdmissionPolicy.orClosed(options.admission);
     this.#store = options.store;
     this.#root = options.root;
     this.#source = options.source === undefined ? null : Object.freeze({ ...options.source });
@@ -132,11 +132,6 @@ export default class ConeFoldSession {
     this.#staged.clear();
     this.#known.clear();
   }
-}
-
-/** The owned-reference admission a session folds with: the production policy unless one is injected. */
-function admissionPolicy(admission: ReferenceAdmissionPolicy | undefined): ReferenceAdmissionPolicy {
-  return admission ?? ReferenceAdmissionPolicy.CURRENT;
 }
 
 /** The selection geometry a session folds with: the stored version 1 unless a test asks for another. */

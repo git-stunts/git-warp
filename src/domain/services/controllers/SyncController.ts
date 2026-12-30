@@ -294,7 +294,7 @@ export default class SyncController {
   }
 
   private _admission(): ReferenceAdmissionPolicy {
-    return this._host._referenceAdmission ?? ReferenceAdmissionPolicy.CURRENT;
+    return ReferenceAdmissionPolicy.orClosed(this._host._referenceAdmission);
   }
 
   private async _applySyncResponseWithGate(

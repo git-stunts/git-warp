@@ -45,7 +45,8 @@ export default class SelectionDirectoryAddress {
     }
     // Use the exact UTF-16 code units to keep distinct JavaScript subject strings distinct
     // before hashing, including a lone surrogate and the replacement character.
-    const parts = ['selection-directory', index.family, codeUnits(index.subject), set];
+    const [family, subject] = index.directory();
+    const parts = ['selection-directory', family, codeUnits(subject), set];
     const digest = RouteKey.fromElement(parts.join(FIELD_SEPARATOR)).toHex();
     return new SelectionDirectoryAddress({ directory: digest, set, order, capacity: layout.bucketCapacity, path: '' });
   }

@@ -19,6 +19,7 @@ import {
   type RuntimeHostOpenOptions,
   type RuntimeHostProduct,
 } from '../../warp/RuntimeHostProduct.ts';
+import type ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
 import type ProvenancePayload from '../provenance/ProvenancePayload.ts';
 import type { LoadedCheckpoint } from '../state/checkpointLoad.ts';
 import type CommitMessageCodecPort from '../../../ports/CommitMessageCodecPort.ts';
@@ -65,6 +66,7 @@ type ForkHost = {
   _codec: CodecPort;
   _assetStorage: AssetStoragePort | null;
   _patchJournal: PatchJournalPort;
+  readonly _referenceAdmission: ReferenceAdmissionPolicy;
   _commitMessageCodec: CommitMessageCodecPort;
   discoverWriters(): Promise<string[]>;
 };
@@ -183,6 +185,8 @@ export default class ForkController {
         random: host._random,
         clock: host._clock,
         codec: host._codec,
+        // A fork admits what its host admits (#1643).
+        referenceAdmission: host._referenceAdmission,
       });
     } catch (openErr) {
       try {

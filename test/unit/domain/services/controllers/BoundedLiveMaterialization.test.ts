@@ -18,9 +18,12 @@ import type {
 } from '../../../../../src/domain/services/controllers/MaterializeController.ts';
 import MaterializeController from '../../../../../src/domain/services/controllers/MaterializeController.ts';
 import { createEmptyState } from '../../../../../src/domain/services/JoinReducer.ts';
+import type ReferenceAdmissionPolicy from '../../../../../src/domain/services/ReferenceAdmissionPolicy.ts';
+import WarpState from '../../../../../src/domain/services/state/WarpState.ts';
 import Patch from '../../../../../src/domain/types/Patch.ts';
 import NodeAdd from '../../../../../src/domain/types/ops/NodeAdd.ts';
 import cborCodec from '../../../../../src/infrastructure/codecs/CborCodec.ts';
+import { owned } from '../../../../helpers/graphReferenceFixtures.ts';
 import InMemoryCheckpointStore from '../../../../helpers/InMemoryCheckpointStore.ts';
 import InMemoryMaterializationStore from '../../../../helpers/InMemoryMaterializationStore.ts';
 import { InMemoryTrieStore } from '../../../../helpers/trieHelpers.ts';
@@ -29,6 +32,7 @@ import WarpStateCachePort, {
   type WarpStateCoordinate,
   type WarpStateSnapshotRecord,
 } from '../../../../../src/ports/WarpStateCachePort.ts';
+import { node, OPEN_ADMISSION, SLOT_NAME, writer, written } from '../../graph/reference/referenceAttachHarness.ts';
 
 const coordinate = new MaterializationCoordinate({
   frontier: new Map([['writer', 'tip']]),
@@ -99,6 +103,18 @@ describe('BoundedLiveMaterialization', () => {
 
     expect(abort).toHaveBeenCalledOnce();
     expect(materializations.workspaces[0]?.released).toBe(true);
+  });
+
+  it('replays liveness under the admission policy of its deps, closed when they hold none (#1313)', async () => {
+    const attach = written(writer('writer', WarpState.empty()).addNode('node').attachReference(node('node'), SLOT_NAME, owned('team/child')));
+    const bounded = async (admission?: ReferenceAdmissionPolicy) => {
+      const deps = createDeps(new InMemoryMaterializationStore());
+      vi.spyOn(deps.patches, 'loadPatchChain').mockResolvedValue([attach]);
+      return await retainBoundedLiveMaterialization({ deps: { ...deps, ...(admission === undefined ? {} : { admission }) }, coordinate });
+    };
+
+    await expect(bounded()).rejects.toMatchObject({ code: 'E_GRAPH_REFERENCE_ADMISSION_CLOSED' });
+    expect((await bounded(OPEN_ADMISSION))?.patchCount).toBe(1);
   });
 
   it('releases a partial acquisition before using an exact whole-state snapshot', async () => {
