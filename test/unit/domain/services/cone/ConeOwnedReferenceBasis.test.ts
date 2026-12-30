@@ -254,7 +254,7 @@ describe('retained-basis readers and the owned-reference mark (#1352)', () => {
 
     const listed = await cone(store, feed).retainedBases();
 
-    assert(listed instanceof ConeOwnedReferenceObstruction);
+    assert(listed instanceof ConeOwnedReferenceObstruction, 'the closed cone refuses the listing');
     expect(listed.code).toBe(ADMISSION_CLOSED);
     expect(listed.refusal).toBeInstanceOf(OwnedReferenceMarkObstruction);
     expect(listed.describe()).toContain(`${retainedName(stored)} holds owned graph reference facts`);
@@ -266,7 +266,7 @@ describe('retained-basis readers and the owned-reference mark (#1352)', () => {
 
     const listed = await cone(store, feed).retainedBases();
 
-    assert(listed instanceof ConeOwnedReferenceObstruction);
+    assert(listed instanceof ConeOwnedReferenceObstruction, 'the closed cone refuses the listing');
     expect(listed.describe()).toContain(retainedName(marked));
   });
 
@@ -284,7 +284,7 @@ describe('retained-basis readers and the owned-reference mark (#1352)', () => {
 
     const listed = await cone(store, feed, OPEN_ADMISSION).retainedBases();
 
-    assert(!(listed instanceof ConeOwnedReferenceObstruction));
+    assert(!(listed instanceof ConeOwnedReferenceObstruction), 'the cone lists its retained bases');
     expect(listed.map((entry) => entry.equals(basis))).toEqual([true]);
   });
 
@@ -295,7 +295,7 @@ describe('retained-basis readers and the owned-reference mark (#1352)', () => {
 
     const listed = await closed.retainedBases();
 
-    assert(!(listed instanceof ConeOwnedReferenceObstruction));
+    assert(!(listed instanceof ConeOwnedReferenceObstruction), 'the cone lists its retained bases');
     expect(listed.map((entry) => entry.ownedReferences)).toEqual([ConeOwnedReferenceMark.NONE]);
   });
 
