@@ -24,6 +24,8 @@ import PropSet from '../../../../../src/domain/types/ops/PropSet.ts';
 import Patch from '../../../../../src/domain/types/Patch.ts';
 import { TickReceipt } from '../../../../../src/domain/types/TickReceipt.ts';
 import { EventId } from '../../../../../src/domain/utils/EventId.ts';
+import { PREVIOUS_EVENTS_LIMIT } from '../../../../../src/domain/utils/previousEvents.ts';
+import { WARP_WRITER_LIMIT } from '../../../../../src/application/WarpWriteComposition.ts';
 import { encodeEdgePropKey, encodePropKey } from '../../../../../src/domain/services/KeyCodec.ts';
 import cborCodec from '../../../../../src/infrastructure/codecs/CborCodec.ts';
 import { InMemoryTrieStore } from '../../../../helpers/trieHelpers.ts';
@@ -65,6 +67,14 @@ describe('property op previous events', () => {
     expect(linked('k', 1, [E2, E0, E2, E1]).previous).toEqual([E0, E1, E2]);
     expect(new EdgePropSet({ ...EDGE, key: 'k', value: 1, previous: [E1, E0] }).previous).toEqual([E0, E1]);
     expect(new PropSet({ node: 'n', key: 'k', value: 1, previous: [E1, E0] }).previous).toEqual([E0, E1]);
+  });
+
+  it('names as many events as a graph has writer chains, and refuses one more', () => {
+    const events = Array.from({ length: PREVIOUS_EVENTS_LIMIT }, (_, index) => new EventId(1, 'w', SHA_A, index));
+    expect(PREVIOUS_EVENTS_LIMIT).toBe(WARP_WRITER_LIMIT);
+    expect(linked('k', 1, events).previous).toHaveLength(PREVIOUS_EVENTS_LIMIT);
+    expect(() => linked('k', 1, [...events, E0])).toThrow(PatchError);
+    expect(() => LWWRegister.set(E1, 1, [...events, E0])).toThrow(PatchError);
   });
 
   it('refuses a previous list that holds anything but events', () => {
@@ -116,6 +126,16 @@ describe('property register previous events', () => {
     expect(LWWRegister.clear(E1).previous).toBeUndefined();
     // @ts-expect-error -- a plain object is not an EventId
     expect(() => LWWRegister.set(E1, 1, [{ lamport: 1 }])).toThrow(PatchError);
+  });
+
+  it('joins two forms of one event in either order: a link wins over none, and the greater link over the other', () => {
+    const forms = [undefined, [], [E0], [E0, E1], [E0, E2], [E1]].map((previous) => LWWRegister.set(E2, 1, previous));
+    forms.forEach((low, index) => {
+      for (const high of forms.slice(index)) {
+        expect(LWWRegister.max(low, high)).toBe(high);
+        expect(LWWRegister.max(high, low).previous).toEqual(high.previous);
+      }
+    });
   });
 
   it('keeps the link, the event and the cleared mark when its value is replaced', () => {

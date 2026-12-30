@@ -16,7 +16,7 @@ function previousEventsOf(op: Op): readonly EventId[] | undefined {
  * set that was applied. The receipt keeps the distinction of the write: an
  * empty array is a first write, and an entry without the field is a write
  * that recorded no link. An operation that was not applied reports no link,
- * because it replaced no version.
+ * because the register keeps another write.
  */
 export function reportPreviousEvents(entry: OpOutcome, op: Op, outcome: OpOutcomeResult): OpOutcome {
   const previous = outcome instanceof OpApplied ? previousEventsOf(op) : undefined;

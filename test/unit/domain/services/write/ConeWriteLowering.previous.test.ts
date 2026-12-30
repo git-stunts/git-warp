@@ -8,7 +8,18 @@ import DotMint from '../../../../../src/domain/crdt/DotMint.ts';
 import { Dot } from '../../../../../src/domain/crdt/Dot.ts';
 import VersionVector from '../../../../../src/domain/crdt/VersionVector.ts';
 import ConeBasis from '../../../../../src/domain/services/cone/ConeBasis.ts';
-import { CONE_CONCURRENT_SET_CAP } from '../../../../../src/domain/services/cone/ConeConcurrentSet.ts';
+import ConeConcurrentSet, { CONE_CONCURRENT_SET_CAP } from '../../../../../src/domain/services/cone/ConeConcurrentSet.ts';
+import ConeConcurrentValue from '../../../../../src/domain/services/cone/ConeConcurrentValue.ts';
+import ConeConcurrency from '../../../../../src/domain/services/cone/ConeConcurrency.ts';
+import ConeEvictedValue from '../../../../../src/domain/services/cone/ConeEvictedValue.ts';
+import ConeNodeRecord from '../../../../../src/domain/services/cone/ConeNodeRecord.ts';
+import ConeReader from '../../../../../src/domain/services/cone/ConeReader.ts';
+import ConeRoot from '../../../../../src/domain/services/cone/ConeRoot.ts';
+import { allocateEntitySubject } from '../../../../../src/domain/services/PatchBuilderEntity.ts';
+import ContentAttachmentPayload from '../../../../../src/domain/graph/ContentAttachmentPayload.ts';
+import ContentAttachmentHandle from '../../../../../src/domain/graph/ContentAttachmentHandle.ts';
+import PropertyClear from '../../../../../src/domain/types/ops/PropertyClear.ts';
+import { PREVIOUS_EVENTS_LIMIT } from '../../../../../src/domain/utils/previousEvents.ts';
 import ConeLaneBasis from '../../../../../src/domain/services/cone/ConeLaneBasis.ts';
 import ConeWriteBasis from '../../../../../src/domain/services/cone/ConeWriteBasis.ts';
 import ConeWritePremise from '../../../../../src/domain/services/cone/ConeWritePremise.ts';
@@ -126,6 +137,43 @@ describe('ConeWriteBasis property previous events', () => {
     expect(named).toEqual(expect.arrayContaining([eventOf(first, 1), ...rivals.map((rival) => eventOf(rival, 0))]));
   });
 
+  it('names the clear when the clear is the last version, and not a first write', async () => {
+    const { feed } = seeded();
+    const cleared = feed.append('w1', [new PropertyClear('x', 'k')]);
+    expect((await basisOf(feed, REGISTERS_OF_X)).nodePropertyPrevious('x', 'k')).toEqual([eventOf(cleared, 0)]);
+  });
+
+  it('records a missing link when the register holds more versions than a link can name', async () => {
+    const member = (writer: string): ConeConcurrentValue => new ConeConcurrentValue({ event: new EventId(1, writer, 'a'.repeat(40), 0), value: 1, causal: true });
+    const nodeWith = (writers: number): ConeNodeRecord => {
+      const versions = Array.from({ length: writers }, (_, index) => member(`w${String(index).padStart(5, '0')}`));
+      const evicted = new Map(versions.slice(1).map((version) => [version.event.writerId, new ConeEvictedValue(version)]));
+      const set = new ConeConcurrentSet({ members: versions.slice(0, 1), observed: new Map(), evicted });
+      return new ConeNodeRecord({
+        nodeId: 'x', addDots: new Set(['w1:1']), tombstones: new Set<string>(), birth: null, clear: null, props: new Map(),
+        concurrency: new ConeConcurrency({ registers: new Map([['k', set]]), lifecycle: ConeConcurrentSet.empty() }),
+      });
+    };
+    const linkOf = async (writers: number): Promise<readonly EventId[] | undefined> => {
+      const store = new InMemoryConeRecordStore();
+      const root = await store.writeRecords(ConeRoot.empty(), [nodeWith(writers)]);
+      const basis = new ConeBasis({ root, frontier: ConeBasis.empty().frontier, witness: ConeBasis.empty().witness });
+      return (await ConeWriteBasis.capture({ reader: new ConeReader(store), basis, targets: REGISTERS_OF_X, policy: 'warn' })).nodePropertyPrevious('x', 'k');
+    };
+    expect(await linkOf(PREVIOUS_EVENTS_LIMIT)).toHaveLength(PREVIOUS_EVENTS_LIMIT);
+    expect(await linkOf(PREVIOUS_EVENTS_LIMIT + 1)).toBeUndefined();
+  });
+
+  it.each(['warn', 'cascade'] as const)('names the versions of a node that the write reads to attach content (%s)', async (policy) => {
+    const { feed, first } = seeded();
+    const cone = laneOf(feed);
+    const basis = await cone.advance();
+    if (!(basis instanceof ConeBasis)) { throw new Error('expected a basis'); }
+    const held = await ConeWriteBasis.capture({ reader: cone.reader, basis, targets: new ConeWriteTargets({ nodes: ['x'], edges: [] }), policy });
+    expect(held.nodePropertyPrevious('x', 'k')).toEqual([eventOf(first, 1)]);
+    expect(held.registerOwners.size).toBe(0);
+  });
+
   it('names the winner of an edge register the basis captured', async () => {
     const feed = new MemoryConeFeed(GRAPH);
     const written = feed.append('w1', [
@@ -232,6 +280,35 @@ describe('ConeWriteLowering property previous events', () => {
     expect(replaced).toBeInstanceOf(EdgePropSet);
     expect(replaced).toMatchObject({ key: 'w', previous: [eventOf(written, 3)] });
     expect(fresh).toMatchObject({ key: 'fresh', previous: [] });
+  });
+
+  it('links each content property of a node on the first attach, the second attach and the clear', async () => {
+    const { feed } = seeded();
+    const target = new ConeWriteTargets({ nodes: ['x'], edges: [] });
+    const payload = new ContentAttachmentPayload({ handle: new ContentAttachmentHandle('asset:one'), mime: null, size: null });
+    const attached = await captured(feed, target);
+    attached.attachStagedContent('x', payload);
+    const sets = attached.ops.filter((op): op is NodePropSet => op instanceof NodePropSet);
+    expect(sets).toHaveLength(3);
+    expect(sets.map((op) => op.previous)).toEqual([[], [], []]);
+    const entry = feed.append('w1', [...sets]);
+    const again = await captured(feed, target);
+    again.attachStagedContent('x', payload);
+    expect(again.ops.map((op) => (op instanceof NodePropSet ? op.previous : null))).toEqual([0, 1, 2].map((index) => [eventOf(entry, index)]));
+    const cleared = await captured(feed, target);
+    cleared.clearContent('x');
+    expect(cleared.ops.map((op) => (op instanceof NodePropSet ? op.previous : null))).toEqual([0, 1, 2].map((index) => [eventOf(entry, index)]));
+  });
+
+  it('records no link for an allocated subject, because an imported id can give it earlier history', async () => {
+    const id = allocateEntitySubject('note', new Dot('alice', 1));
+    const feed = new MemoryConeFeed(GRAPH);
+    feed.append('w1', [new NodeAdd(id, new Dot('w1', 1)), new NodePropSet(id, 'k', 'imported')]);
+    const builder = await captured(feed, new ConeWriteTargets({ nodes: [], edges: [] }));
+    builder.addEntityAuto('note', { k: 'new' });
+    const [set] = builder.ops.filter((op) => op instanceof NodePropSet);
+    expect(set).toMatchObject({ node: id, key: 'k', value: 'new' });
+    expect(set).not.toHaveProperty('previous');
   });
 
   it('names a version that the write races, and still reports the race', async () => {

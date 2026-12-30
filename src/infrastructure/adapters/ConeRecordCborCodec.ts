@@ -40,7 +40,7 @@ const EVENT_WIRE = LINK_EVENT_WIRE.nullable();
  * One property register: `[key, event]` is a cleared register, and
  * `[key, event, value]` is a set register. A set register that keeps the
  * previous-version link of its write (#1334) adds the link as a fourth entry:
- * the events of the versions that the write replaced, in event order. An empty
+ * the events of the versions that the write's basis held, in event order. An empty
  * link is a first write. A register without the fourth entry recorded no link.
  */
 const PROP_WIRE = z.union([

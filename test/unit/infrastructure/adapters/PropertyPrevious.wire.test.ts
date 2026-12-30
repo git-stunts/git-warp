@@ -13,6 +13,7 @@ import Patch from '../../../../src/domain/types/Patch.ts';
 import PropSet from '../../../../src/domain/types/ops/PropSet.ts';
 import type { PropValue } from '../../../../src/domain/types/PropValue.ts';
 import { EventId } from '../../../../src/domain/utils/EventId.ts';
+import { PREVIOUS_EVENTS_LIMIT } from '../../../../src/domain/utils/previousEvents.ts';
 import ConeRecordCborCodec from '../../../../src/infrastructure/adapters/ConeRecordCborCodec.ts';
 import { CborCodec } from '../../../../src/infrastructure/codecs/CborCodec.ts';
 
@@ -67,6 +68,17 @@ describe('previous events on the patch wire', () => {
     expect(() => decode([[0, 'w1', SHA, 0]])).toThrow(PatchError);
     expect(() => decode([{ lamport: 1, writerId: 'w1', patchSha: SHA, opIndex: 'x' }])).toThrow(PatchError);
     expect(() => decode(null)).toThrow(PatchError);
+  });
+
+  it('decodes the largest link, and refuses a larger one before it reads its events', () => {
+    const events = Array.from({ length: PREVIOUS_EVENTS_LIMIT }, (_, opIndex) => ({ lamport: 1, writerId: 'w1', patchSha: SHA, opIndex }));
+    const decode = (type: string, previous: unknown) => hydrateDecodedPatch({
+      schema: 3, writer: 'w1', lamport: 1, context: {}, ops: [{ type, node: 'n', from: 'a', to: 'b', label: 'l', key: 'k', value: 1, previous }],
+    }, undefined);
+    for (const type of ['PropSet', 'NodePropSet', 'EdgePropSet']) {
+      expect((decode(type, events).ops[0] as PropSet).previous).toHaveLength(PREVIOUS_EVENTS_LIMIT);
+      expect(() => decode(type, [...events, null])).toThrow(/at most 4096 events/u);
+    }
   });
 
   it('decodes the link of canonical node and edge property ops', () => {

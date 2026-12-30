@@ -162,7 +162,7 @@ export type OpOutcome = {
   reason?: string;
   /**
    * The previous-version link of an applied property set (#1334): the events
-   * of the versions that the write replaced. An empty array is a first write.
+   * of the versions that the write's basis held. An empty array is a first write.
    * The field is absent when the write recorded no link (an old patch), and on
    * every other operation; the absence is never proof of a first write.
    */

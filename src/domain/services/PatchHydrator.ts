@@ -13,6 +13,7 @@ import GraphReferenceWireBoundary, { LIVE_REFERENCE_KIND, OWNED_REFERENCE_KIND, 
 import type { ReferenceOwner } from '../graph/reference/OwnershipFact.ts';
 import ReferenceAttach from '../types/ops/ReferenceAttach.ts';
 import { EventId } from '../utils/EventId.ts';
+import { requirePreviousEventsCount } from '../utils/previousEvents.ts';
 
 type DecodedRecord = { readonly [key: string]: unknown };
 type ContextValue = VersionVector | Record<string, number>;
@@ -293,6 +294,7 @@ function readPreviousEvents(record: DecodedRecord, opType: string): { readonly p
   if (!isUnknownArray(previous)) {
     return failPatch(`${opType} field 'previous' must be an array of events`, { opType, actual: typeof previous });
   }
+  requirePreviousEventsCount(previous.length);
   return { previous: previous.map((entry) => readPreviousEvent(entry, opType)) };
 }
 
