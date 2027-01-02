@@ -532,10 +532,10 @@ jobs:
           RUNTIMES: ${{ needs.test-runtimes.result }}
         run: test "$RUNTIMES" = success
 
-  # The one unit-suite run: every unit test, with coverage, in 10 shards of two
+  # The one unit-suite run: every unit test, with coverage, in 8 shards of two
   # instrumented workers each. A shard has the 4 CPUs of its runner to itself;
   # the bound of one worker (#882, #939) is for a full run in a small container.
-  # Each shard writes a Vitest blob report; coverage-threshold merges the 10
+  # Each shard writes a Vitest blob report; coverage-threshold merges the 8
   # reports, refuses an incomplete shard or file set, and applies the threshold
   # to the merged report (#1327). The shards are planned from measured file durations
   # (scripts/test-shards/CoverageTestWeights.ts), so they take about the same
@@ -545,7 +545,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     env:
       GIT_WARP_DOCKER_GHA_CACHE: '1'
       GIT_WARP_DOCKER_SINGLE_RUN: '1'
@@ -583,19 +583,19 @@ jobs:
         with:
           path: .test-container/dependencies.tar.zst
           key: test-container-node22-${{ runner.os }}-${{ hashFiles('docker/Dockerfile.node22-slim', 'package.json', 'package-lock.json', 'patches/**', 'scripts/RunDockerTestContainer.sh', 'scripts/TrailerCodecDeclarationInstaller.ts', 'scripts/setup-hooks.ts', 'test/fixtures/v20-reader/package.json', 'test/fixtures/v20-reader/package-lock.json') }}
-      - name: 'Gate 9a: Unit tests with coverage, shard ${{ matrix.shard }} of 10'
+      - name: 'Gate 9a: Unit tests with coverage, shard ${{ matrix.shard }} of 8'
         if: ${{ steps.plan.outputs.mode != 'docs' }}
         env:
           GIT_WARP_DOCKER_SAVE_DEPENDENCIES: ${{ matrix.shard == 1 && '1' || '0' }}
           # scripts/test-shards/DistributionTests.ts: only shard 1 runs tests that read dist/.
           GIT_WARP_DOCKER_DISTRIBUTION: ${{ matrix.shard == 1 && '1' || '0' }}
-        run: npm run test:coverage:shard -- ${{ matrix.shard }}/10
+        run: npm run test:coverage:shard -- ${{ matrix.shard }}/8
       - name: Hand the shard report to coverage-threshold
         if: ${{ steps.plan.outputs.mode != 'docs' }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: coverage-shard-${{ github.event.pull_request.head.sha || github.sha }}-${{ matrix.shard }}
-          path: coverage-shards/blob-${{ matrix.shard }}-10.json
+          path: coverage-shards/blob-${{ matrix.shard }}-8.json
           if-no-files-found: error
           overwrite: true
           retention-days: 1
@@ -664,7 +664,7 @@ jobs:
           path: coverage-shards
           merge-multiple: true
       - name: 'Gate 9: Merge the coverage shards and apply the V18 optic coverage threshold'
-        run: npm run test:coverage:merge -- 10 --installed-dependencies
+        run: npm run test:coverage:merge -- 8 --installed-dependencies
       # The commands refuse an artifact whose measured commit is not the requested head.
       - name: Validate the merged report and record its measured commit
         env:
