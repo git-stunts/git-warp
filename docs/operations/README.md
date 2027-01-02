@@ -629,9 +629,10 @@ The goal is less than 5 minutes from the start of a run to its last required che
 - No test job waits for the `changes` job. Each test job runs `.github/actions/plan-ci-tests` first and leaves out its work when the change is docs-only. A failed plan fails the job. `test-node (22)` and `coverage-threshold` read the plan of `changes`.
 - The coverage and integration shards are planned from measured file times. [Coverage runs and threshold updates](coverage.md#measure-the-test-weights-again) tells how to measure again.
 - A job that starts one test container builds only the system tools as an image. A second container installs the dependencies and builds the source at the same time, in a volume that becomes `/app` of the test container. Docker takes longer to pack them into image layers. The installed dependencies come from an archive in the Actions cache; `coverage-shard (1)` writes a new one when an input of the installation changes.
-- `type-firewall-docker` starts three containers, so it builds the full test image. The image stays on the runner, so Docker does not compress it.
+- `type-firewall-docker` builds one test image for the generated SDK and the v19 acceptance gates. The v19 step writes the layer cache on pushes to main.
+- `type-firewall-packed` runs in parallel. It builds the distribution from the same checkout in its own container and installs the packed artifact in a clean consumer. The required `type-firewall` check requires both jobs to succeed, including on documentation changes.
 - Bun and Deno run in one job, `test-runtimes`, because each more job can wait for a runner. The required checks `test-bun` and `test-deno` report its result. Its log names the runtime that failed.
-- Only `coverage-shard (1)` builds `dist/`, because only the tests of that shard read it.
+- Of the coverage jobs, only `coverage-shard (1)` builds `dist/`, because only the tests of that shard read it.
 - `coverage-threshold` merges the reports without the test image, because it runs no test.
 - `npm run build` emits the JavaScript and the declarations at the same time. The declaration pass checks the types.
 

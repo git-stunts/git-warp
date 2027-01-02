@@ -81,9 +81,9 @@ describe('Docker test image layer cache', () => {
     const override = repositoryText('docker/docker-compose.system-stage.yml');
     const dockerfile = repositoryText('docker/Dockerfile.node22-slim');
 
-    // type-firewall-docker starts three containers from one image, and it writes the layer cache.
+    // type-firewall-docker starts two containers from one image, and it writes the layer cache.
     expect(jobs.length - singleRun.length).toBe(1);
-    expect(singleRun).toEqual(['test-integration', 'test-attachment-bats', 'test-docs-units', 'coverage-shard']);
+    expect(singleRun).toEqual(['type-firewall-packed', 'test-integration', 'test-attachment-bats', 'test-docs-units', 'coverage-shard']);
     expect(runner).toContain('compose+=(--file "$ROOT/docker/docker-compose.system-stage.yml")');
     // The tree is ready, and its build has passed, before the test container commits and tests it.
     expect(runner).toContain('\n    prepare_tree &\n    preparation_pid=$!\n');
@@ -109,10 +109,10 @@ describe('Docker test image layer cache', () => {
 
     expect(inputs.length).toBeGreaterThan(0);
     expect(steps.map((step) => /uses: (actions\/cache\/\w+)@/u.exec(step)?.[1]))
-      .toEqual(['actions/cache/restore', 'actions/cache/restore', 'actions/cache/restore', 'actions/cache/save', 'actions/cache/restore']);
+      .toEqual(['actions/cache/restore', 'actions/cache/restore', 'actions/cache/restore', 'actions/cache/restore', 'actions/cache/save', 'actions/cache/restore']);
     expect(new Set(keys).size).toBe(1);
     for (const input of [...inputs, 'patches/**', 'scripts/RunDockerTestContainer.sh']) expect(keys[0]).toContain(`'${input}'`);
-    expect(steps[3]).toContain("if: ${{ steps.plan.outputs.mode != 'docs' && matrix.shard == 1 && steps.dependencies.outputs.cache-hit != 'true' }}\n");
+    expect(steps[4]).toContain("if: ${{ steps.plan.outputs.mode != 'docs' && matrix.shard == 1 && steps.dependencies.outputs.cache-hit != 'true' }}\n");
   });
 
   // Oracle: git-stunts/git-warp#1662. The compressed export took 32 s of type-firewall-docker in run 52845805345.
