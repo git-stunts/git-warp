@@ -60,6 +60,9 @@ case "$1" in
     if [[ "$*" == *" down "* ]]; then echo "$*" > "$TRACE.down"; fi
     echo fixture-container
     ;;
+  buildx)
+    [[ "$2" == bake && "$*" == *"-test:latest,compression=uncompressed,unpack=true test" ]] || { echo "Unexpected build: $*" >&2; exit 94; }
+    ;;
   exec)
     if [[ "$*" == *"tar "* || "$*" == *"sh -euf -s"* ]]; then cat >/dev/null; exit; fi
     if [[ "$3" == mkdir ]]; then mkdir -p "$COPIED/\${5#/app/}"; exit; fi
@@ -203,7 +206,7 @@ exit 73
     expect(readFileSync(join(input.root, 'coverage/report.txt'), 'utf8')).toBe('coverage evidence\n');
     expect(readFileSync(join(input.root, 'vitest.config.ts'), 'utf8')).toBe('baseline\n');
     expect(readFileSync(join(input.directory, 'trace'), 'utf8').trim().split('\n'))
-      .toEqual(['image', 'run', 'exec', 'exec', 'exec', 'stop', 'cp', 'rm']);
+      .toEqual(['image', 'run', 'exec', 'exec', 'exec', 'exec', 'stop', 'cp', 'rm']);
     expect(existsSync(join(input.copied, 'removed'))).toBe(true);
   });
 

@@ -1,4 +1,6 @@
-FROM node:22-slim AS deps
+# The system tools without the dependencies. A CI job that starts one test container builds only
+# this stage; scripts/RunDockerTestContainer.sh installs the rest in the container (#1662).
+FROM node:22-slim AS system
 RUN apt-get update && apt-get install -y --no-install-recommends \
     bats \
     ca-certificates \
@@ -44,6 +46,11 @@ WORKDIR /app
 ENV PUPPETEER_SKIP_DOWNLOAD=true \
     PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium \
     GIT_WARP_MERMAID_DISABLE_SANDBOX=1
+RUN printf '%s\n' '#!/usr/bin/env bash' 'exec node /app/dist/bin/git-warp.js "$@"' > /usr/local/bin/git-warp \
+  && chmod +x /usr/local/bin/git-warp
+ENV GIT_STUNTS_DOCKER=1
+
+FROM system AS deps
 # Copy only dependency manifests and install hooks so unrelated script edits keep the npm ci cache warm.
 COPY package*.json ./
 COPY patches ./patches
@@ -53,16 +60,14 @@ RUN npm ci
 COPY test/fixtures/v20-reader/package*.json ./test/fixtures/v20-reader/
 RUN npm --prefix test/fixtures/v20-reader ci --ignore-scripts --no-audit --no-fund
 RUN rm -rf /app/scripts /app/patches /app/package*.json /app/test/fixtures/v20-reader/package*.json
-RUN printf '%s\n' '#!/usr/bin/env bash' 'exec node /app/dist/bin/git-warp.js "$@"' > /usr/local/bin/git-warp \
-  && chmod +x /usr/local/bin/git-warp
-ENV GIT_STUNTS_DOCKER=1
 
 FROM deps AS test
 COPY . .
 # COPY keeps host file modes, so a restrictive host umask (such as 027) would make
 # source unreadable to the unprivileged users some tests run as. Normalize them.
 # The container's own npm installs already use its default umask.
-RUN find /app -path /app/node_modules -prune -o -exec chmod a+rX {} +
+# Only a path that needs it: chmod writes even an unchanged file to a new image layer.
+RUN find /app -path /app/node_modules -prune -o ! -type l '(' ! -perm -444 -o -type d ! -perm -111 -o -type f -perm /111 ! -perm -111 ')' -exec chmod a+rX {} +
 RUN npm run build --silent
 RUN git init -q \
   && git config user.email "container@git-warp.local" \

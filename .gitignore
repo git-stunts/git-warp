@@ -8,6 +8,8 @@ node_modules
 .mcp.json
 coverage/
 coverage-shards/
+.test-container/
+integration-shards/
 dist/
 .performance/
 .ratchet/

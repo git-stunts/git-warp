@@ -1,5 +1,6 @@
 import { join } from 'node:path';
 import ts from 'typescript';
+import createLibrarySharingProgram from './createLibrarySharingProgram.ts';
 import packageDeclarationDiagnostics from './PackageDeclarationDiagnostics.ts';
 import PackagePayloadError from './PackagePayloadError.ts';
 import PUBLIC_PACKAGE_ENTRYPOINTS from './PublicPackageEntrypoints.ts';
@@ -16,7 +17,7 @@ export function publicDeclarationRoots(directory: string): string[] {
  * packageDeclarationDiagnostics).
  */
 export default function publicDeclarationProgram(directory: string): ts.Program {
-  const program = ts.createProgram(publicDeclarationRoots(directory), {
+  const program = createLibrarySharingProgram(publicDeclarationRoots(directory), {
     module: ts.ModuleKind.NodeNext,
     moduleResolution: ts.ModuleResolutionKind.NodeNext,
     skipLibCheck: false,

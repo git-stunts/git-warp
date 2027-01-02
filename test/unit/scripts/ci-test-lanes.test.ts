@@ -10,30 +10,30 @@ import CoverageArtifactRequest from '../../../scripts/coverage-evidence/Coverage
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const WORKFLOW = readFileSync(join(ROOT, '.github/workflows/ci.yml'), 'utf8');
-const CONVERGENCE = 'test/integration/application/WriterFrontierConvergence.integration.test.ts';
 const ATTACHMENT = 'test/integration/api/content-attachment.test.ts';
 const CONTRACT = 'test/contract/NeighborProviderPort.contract.test.ts';
 /** The jobs that report a required check for the jobs they need. */
-const AGGREGATE_JOBS = Object.freeze(['type-firewall', 'test-node', 'coverage-threshold']);
+const AGGREGATE_JOBS = Object.freeze(['type-firewall', 'test-node', 'test-bun', 'test-deno', 'coverage-threshold']);
+/** The jobs that make their own test plan. */
+const SELF_PLANNED_JOBS = Object.freeze(['test-integration', 'test-attachment-bats', 'test-runtimes', 'coverage-shard']);
 const BASH = execFileSync('sh', ['-c', 'command -v bash'], { encoding: 'utf8' }).trim();
 const RUN_BLOCK = '        run: |\n';
 const RUN_BLOCK_INDENT = ' '.repeat(10);
 /** The variable that holds each Node lane's result in the `test-node (22)` script, and its job. */
 const NODE_LANES: ReadonlyMap<string, string> = new Map([
   ['INTEGRATION', 'test-integration'],
-  ['CONVERGENCE', 'test-convergence'],
   ['ATTACHMENT_BATS', 'test-attachment-bats'],
 ]);
 /** Every result of a needed job that is not `success`; the last is a result that is not set. */
 const UNSUCCESSFUL = Object.freeze(['failure', 'cancelled', 'skipped', '']);
 /** A full plan whose lanes all passed. A full plan does not run the docs unit tests. */
 const FULL_PLAN_PASSED = Object.freeze({
-  MODE: 'full', PLAN: 'success', INTEGRATION: 'success', CONVERGENCE: 'success',
+  MODE: 'full', PLAN: 'success', INTEGRATION: 'success',
   ATTACHMENT_BATS: 'success', DOCS_UNITS: 'skipped',
 });
 /** A docs-only plan that selected no unit test. A docs-only plan runs no Node lane. */
 const DOCS_PLAN_PASSED = Object.freeze({
-  MODE: 'docs', PLAN: 'success', INTEGRATION: 'skipped', CONVERGENCE: 'skipped',
+  MODE: 'docs', PLAN: 'success', INTEGRATION: 'skipped',
   ATTACHMENT_BATS: 'skipped', DOCS_UNITS: 'skipped',
 });
 
@@ -44,9 +44,7 @@ describe('CI Node test lanes', () => {
 
     expect(shard).toContain('node scripts/RunIntegrationShard.ts');
     expect(runner).toContain("const INTEGRATION_LANE = 'test/integration';");
-    expect(runner).toContain(`'${ATTACHMENT}',`);
-    expect(runner).toContain(`'${CONVERGENCE}',`);
-    expect(packageJson.scripts['test:integration:convergence']).toContain(CONVERGENCE);
+    expect(runner).toContain(`const INTEGRATION_LANE_EXCLUDES = ['${ATTACHMENT}'];`);
     expect(packageJson.scripts['test:integration:attachment-bats']).toContain(`${ATTACHMENT} --maxWorkers=1`);
   });
 
@@ -58,12 +56,12 @@ describe('CI Node test lanes', () => {
   });
 
   it('invokes every lane from the workflow and aggregates them as test-node (22)', () => {
-    expect(jobSection('test-integration')).toContain('shard: [1, 2]\n');
-    expect(WORKFLOW).toContain('run: npm run test:integration:shard -- ${{ matrix.shard }}/2');
-    expect(WORKFLOW).toContain('run: npm run test:integration:convergence');
+    expect(jobSection('test-integration')).toContain('shard: [1, 2, 3, 4, 5]\n');
+    expect(WORKFLOW).toContain('run: npm run test:integration:shard -- ${{ matrix.shard }}/5');
+    expect(WORKFLOW).toContain('path: integration-shards/blob-${{ matrix.shard }}-5.json');
     expect(WORKFLOW).toContain('run: npm run test:integration:attachment-bats');
     expect(WORKFLOW).toContain('name: test-node (22)');
-    expect(WORKFLOW).toContain('needs: [changes, test-integration, test-convergence, test-attachment-bats, test-docs-units]');
+    expect(WORKFLOW).toContain('needs: [changes, test-integration, test-attachment-bats, test-docs-units]');
   });
 
   // Oracle: git-stunts/git-warp#1341 and docs/operations/scale-verification.md. The full-scale
@@ -79,7 +77,7 @@ describe('CI Node test lanes', () => {
     expect(WORKFLOW).not.toContain('test:scale');
     expect(WORKFLOW).not.toContain('test/scale');
     for (const lane of [
-      'test:integration:shard', 'test:integration:convergence', 'test:integration:attachment-bats',
+      'test:integration:shard', 'test:integration:attachment-bats',
       'test:coverage:ci', 'test:coverage:shard',
     ]) {
       expect(packageJson.scripts[lane]).not.toContain('test/scale');
@@ -88,7 +86,7 @@ describe('CI Node test lanes', () => {
   });
 
   it('runs the unit suite once, in the coverage shards', () => {
-    expect(WORKFLOW).toContain('run: npm run test:coverage:shard -- ${{ matrix.shard }}/6');
+    expect(WORKFLOW).toContain('run: npm run test:coverage:shard -- ${{ matrix.shard }}/8');
     expect(WORKFLOW).not.toContain('run: npm run test:coverage:ci');
     expect(WORKFLOW).not.toContain('run: npm run test:node22:ci');
     expect(WORKFLOW).not.toContain('run: npm run test:local');
@@ -100,17 +98,17 @@ describe('CI Node test lanes', () => {
     const shards = jobSection('coverage-shard');
     const merge = jobSection('coverage-threshold');
 
-    expect(shards).toContain('shard: [1, 2, 3, 4, 5, 6]\n');
+    expect(shards).toContain('shard: [1, 2, 3, 4, 5, 6, 7, 8]\n');
     expect(shards).toContain('fail-fast: false');
     expect(shards).toContain('name: coverage-shard-${{ github.event.pull_request.head.sha || github.sha }}-${{ matrix.shard }}');
-    expect(shards).toContain('path: coverage-shards/blob-${{ matrix.shard }}-6.json');
-    expect(shards).toContain('ref: ${{ github.event.pull_request.head.sha || github.sha }}');
+    expect(shards).toContain('path: coverage-shards/blob-${{ matrix.shard }}-8.json');
+    expect(shards).toContain('MEASURED_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}');
     expect(merge).toContain('needs: [changes, coverage-shard]');
     expect(merge).toContain("if: ${{ !cancelled() && needs.changes.outputs.mode != 'docs' }}");
     expect(merge).toContain('test "$SHARDS" = success');
     expect(merge).toMatch(/uses: actions\/download-artifact@[0-9a-f]{40}\b/u);
     expect(merge).toContain('pattern: coverage-shard-${{ github.event.pull_request.head.sha || github.sha }}-*');
-    expect(merge).toContain('run: npm run test:coverage:merge -- 6');
+    expect(merge).toContain('run: npm run test:coverage:merge -- 8 --installed-dependencies');
     expect(packageJson.scripts['test:coverage:shard']).toContain('node scripts/RunCoverageTests.ts shard');
     expect(packageJson.scripts['test:coverage:merge']).toBe('bash scripts/run-coverage-merge.sh');
   });
@@ -173,7 +171,7 @@ describe('CI Node test lanes', () => {
     expect(gate).not.toContain('continue-on-error');
     expect(job).toContain('fetch-depth: 0\n');
     // The gate reads the changed files with the TypeScript parser.
-    expect(job).toContain('run: npm ci --ignore-scripts\n');
+    expect(job).toContain('| tar -xf - ./node_modules/typescript ./node_modules/zod\n          else\n            npm ci --ignore-scripts\n          fi\n          wait "$!"\n');
     const position = job.indexOf('CheckTouchedLineCoverage.ts');
     expect(position).toBeGreaterThan(job.indexOf('git rev-parse HEAD > coverage/measured-commit.txt'));
     expect(position).toBeLessThan(job.indexOf('uses: actions/upload-artifact@'));
@@ -239,6 +237,66 @@ describe('CI Node test lanes', () => {
     for (const result of UNSUCCESSFUL) {
       expect(aggregateStatus({ ...DOCS_PLAN_PASSED, PLAN: result }), `plan: ${result}`).toBe(1);
     }
+  });
+
+  // Oracle: git-stunts/git-warp#1662. Bun and Deno share one runner, and each required check reports it.
+  it('runs both runtimes in one job, whatever the first one returns, and reports it in both required checks', () => {
+    const job = jobSection('test-runtimes');
+
+    for (const runtime of ['bun', 'deno']) {
+      expect(job).toMatch(new RegExp(`\\n {10}(?:build ${runtime}(?: &)?)\\n`, 'u'));
+      expect(job).toMatch(new RegExp(`run --rm test-${runtime} \\|\\| \\{ [^\\n]*; status=1; \\}\\n`, 'u'));
+      expect(jobSection(`test-${runtime}`)).toContain('\n    needs: test-runtimes\n');
+      expect(jobSection(`test-${runtime}`)).toContain('          RUNTIMES: ${{ needs.test-runtimes.result }}\n        run: test "$RUNTIMES" = success\n');
+    }
+    expect(job).toContain('\n          exit "$status"\n');
+    expect(job).toContain('\n          wait "$bun"\n');
+  });
+
+  // Oracle: git-stunts/git-warp#1662. A long test job does not wait for the `changes` job. Each makes
+  // the same plan itself, fails when the plan fails, and leaves out its work only when the plan is docs-only.
+  it.each(SELF_PLANNED_JOBS)('%s waits for no plan output and skips only for its own docs-only plan', (name) => {
+    const job = jobSection(name);
+    const steps = job.split(/\n {6}- /u).slice(1);
+    const plan = steps.findIndex((step) => step.includes('uses: ./.github/actions/plan-ci-tests'));
+
+    expect(job.match(/\n {4}(?:needs|if):[^\n]*/gu) ?? []).toEqual([]);
+    expect(steps[plan - 1]).toMatch(/^uses: actions\/checkout@[0-9a-f]{40}\n[\s\S]*fetch-depth: 0\n/u);
+    expect(steps[plan]).toContain('        id: plan\n');
+    expect(steps[plan]).not.toContain('if:');
+    expect(steps.length).toBeGreaterThan(plan + 1);
+    // The archive of the dependencies is not a check: its step has a condition of its own.
+    for (const step of steps.slice(plan + 1).filter((each) => !each.includes('uses: actions/cache/save@'))) {
+      expect(step).toContain("        if: ${{ steps.plan.outputs.mode != 'docs' }}\n");
+    }
+  });
+
+  // A base-only integration test can reference the edited document, making the merge
+  // tree require full coverage even when the head alone would classify the PR as docs.
+  it('plans from identical merge sources before switching coverage to the measured head', () => {
+    for (const name of ['changes', ...SELF_PLANNED_JOBS]) {
+      const [before, after] = jobSection(name).split('uses: ./.github/actions/plan-ci-tests');
+      expect(before).toContain('uses: actions/checkout@');
+      expect(before).not.toMatch(/^ +ref:|git (?:checkout|switch)/mu);
+      expect(after).toBeDefined();
+      if (name === 'coverage-shard') {
+        const measurement = after?.split('uses: actions/cache/restore@')[0];
+        expect(measurement).toContain('MEASURED_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}');
+        expect(measurement).toContain('git switch --detach "$MEASURED_COMMIT"');
+        expect(measurement).toContain('test "$(git rev-parse HEAD)" = "$MEASURED_COMMIT"');
+      }
+    }
+  });
+
+  it('makes one plan in each job: the changes job uses the same action as the test jobs', () => {
+    const action = readFileSync(join(ROOT, '.github/actions/plan-ci-tests/action.yml'), 'utf8');
+
+    expect(jobSection('changes')).toContain('        id: plan\n        uses: ./.github/actions/plan-ci-tests\n');
+    expect(action).toContain('node scripts/ci/PlanCiTests.ts --event "$EVENT" --base "$BASE" --head "$HEAD" | tee -a "$GITHUB_OUTPUT"');
+    // GitHub runs a composite `shell: bash` step with pipefail, so a failed planner fails the job.
+    expect(action).toContain('      shell: bash\n');
+    expect(action).toContain('BASE: ${{ github.event.pull_request.base.sha }}\n');
+    expect(action).toContain('HEAD: ${{ github.event.pull_request.head.sha }}\n');
   });
 
   it('gives the test-node (22) script the result of each job it needs', () => {

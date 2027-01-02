@@ -32,11 +32,11 @@ describe('determinism gate wiring', () => {
 
   it('the CI lint job runs npm run lint', () => {
     const job = ciLintJob();
-    const step = job.slice(job.lastIndexOf('- name:', job.indexOf('\n        run: npm run lint\n')));
+    const step = job.slice(job.lastIndexOf('- name:', job.indexOf('\n          npm run lint -- ')));
 
-    expect(job).toMatch(/\n\s+run: npm run lint\n/);
+    expect(job).toMatch(/\n {8}run: \|\n {10}npm run lint -- --concurrency auto --cache --cache-location "\$RUNNER_TEMP\/eslint-cache"\n/);
     // The gate step must fail the job: it is not advisory.
-    expect(step.slice(0, step.indexOf('run: npm run lint\n'))).not.toContain('continue-on-error');
+    expect(step.slice(0, step.indexOf('npm run lint -- '))).not.toContain('continue-on-error');
     expect(CI_WORKFLOW).toContain("test \"${{ needs['type-firewall-static'].result }}\" = \"success\"");
   });
 

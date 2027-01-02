@@ -1,0 +1,31 @@
+name: Plan the CI tests
+description: >-
+  Decides from the changed paths whether the run is docs-only. Each test job plans for itself, so
+  no job waits for another one before it starts (#1662). All jobs use the same base and head commits and read test
+  sources from the event checkout. Check out with fetch-depth 0 and the default ref first.
+outputs:
+  mode:
+    description: docs when every changed path is a document, else full
+    value: ${{ steps.plan.outputs.mode }}
+  unit_tests:
+    description: The unit tests that a docs-only plan runs
+    value: ${{ steps.plan.outputs.unit_tests }}
+runs:
+  using: composite
+  steps:
+    - name: Use Node.js
+      uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+      with:
+        node-version: '22'
+        # The plan has no dependencies. scripts/RunDockerTestContainer.sh gives this npm download
+        # cache to the container in which it installs them.
+        cache: npm
+    - name: Plan the test jobs
+      id: plan
+      shell: bash
+      env:
+        EVENT: ${{ github.event_name }}
+        BASE: ${{ github.event.pull_request.base.sha }}
+        HEAD: ${{ github.event.pull_request.head.sha }}
+      run: |
+        node scripts/ci/PlanCiTests.ts --event "$EVENT" --base "$BASE" --head "$HEAD" | tee -a "$GITHUB_OUTPUT"

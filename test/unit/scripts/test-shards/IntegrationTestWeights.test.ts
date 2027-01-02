@@ -13,12 +13,9 @@ import TestShardPlan from '../../../../scripts/test-shards/TestShardPlan.ts';
 // share of the lane, so the contract is the balance itself.
 
 const LANE_ROOT = 'test/integration';
-const OWN_LANES = new Set([
-  'test/integration/api/content-attachment.test.ts',
-  'test/integration/application/WriterFrontierConvergence.integration.test.ts',
-]);
+const OWN_LANES = new Set(['test/integration/api/content-attachment.test.ts']);
 const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/u;
-const SHARDS = 2;
+const SHARDS = 5;
 const WORKERS_PER_SHARD = 2;
 
 function laneFiles(directory: string): string[] {
@@ -32,13 +29,13 @@ function laneFiles(directory: string): string[] {
 describe('integration test weights', () => {
   const lane = laneFiles(LANE_ROOT).filter((path) => !OWN_LANES.has(path)).sort();
 
-  it('names only current files of the integration lane, with positive whole seconds', () => {
+  it('names only current files of the integration lane, with positive seconds', () => {
     const files = new Set(lane);
     const stale = [...INTEGRATION_TEST_WEIGHTS.keys()].filter((path) => !files.has(path));
 
     expect(stale).toEqual([]);
-    expect([...INTEGRATION_TEST_WEIGHTS.values()].every((seconds) => Number.isSafeInteger(seconds) && seconds > 0)).toBe(true);
-    expect(Number.isSafeInteger(DEFAULT_INTEGRATION_WEIGHT) && DEFAULT_INTEGRATION_WEIGHT > 0).toBe(true);
+    expect([...INTEGRATION_TEST_WEIGHTS.values()].every((seconds) => Number.isFinite(seconds) && seconds > 0)).toBe(true);
+    expect(Number.isFinite(DEFAULT_INTEGRATION_WEIGHT) && DEFAULT_INTEGRATION_WEIGHT > 0).toBe(true);
   });
 
   it('plans the lane into shards whose modeled times differ by at most the slowest file', () => {

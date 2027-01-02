@@ -5,12 +5,12 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 // Oracle: git-stunts/git-warp#1327. The IRONCLAD firewall gates moved from ten jobs into
-// two (static and Docker) plus the path-hygiene job. Every gate still runs, still fails
+// shared jobs. The packed consumer now runs in parallel (#1662). Every gate still runs, still fails
 // the required `type-firewall` aggregate, and runs even after an earlier gate failed.
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const WORKFLOW = readFileSync(join(ROOT, '.github/workflows/ci.yml'), 'utf8');
-const FIREWALL_JOBS = ['type-firewall-static', 'type-firewall-path-hygiene', 'type-firewall-docker'];
+const FIREWALL_JOBS = ['type-firewall-static', 'type-firewall-path-hygiene', 'type-firewall-docker', 'type-firewall-packed'];
 const STATIC_GATES = [
   'npm run typecheck:src', 'npm run typecheck:test',
   'npm run typecheck:policy', 'npm run typecheck:consumer', 'npm run lint', 'npm run lint:ratchet',
@@ -21,7 +21,7 @@ const STATIC_GATES = [
 ];
 const DOCKER_GATES = [
   'npm run check:vocabulary-ir', 'npm run check:capabilities', 'npm run check:sdk-fixture',
-  'npm run test:sdk-fixture', 'npm run test:v19-acceptance', 'bash scripts/smoke-packed-artifact.sh',
+  'npm run test:sdk-fixture', 'npm run test:v19-acceptance',
 ];
 
 /** The workflow text of job `name`, up to the next job. */
@@ -63,7 +63,7 @@ describe('CI firewall jobs', () => {
     expect(WORKFLOW).not.toMatch(/^ *continue-on-error:/mu);
   });
 
-  it('runs every Docker gate in the Docker firewall job', () => {
+  it('keeps SDK and v19 gates together with a single cache writer', () => {
     const job = jobSection('type-firewall-docker');
 
     for (const command of DOCKER_GATES) {
@@ -71,8 +71,22 @@ describe('CI firewall jobs', () => {
       expect(step, command).not.toContain('continue-on-error');
       expect(step, command).toContain('if: ${{ !cancelled()');
     }
-    expect(stepRunning(job, 'bash scripts/smoke-packed-artifact.sh'))
+    expect(stepRunning(job, 'npm run test:v19-acceptance'))
       .toContain("GIT_WARP_DOCKER_GHA_CACHE_WRITE: ${{ github.ref == 'refs/heads/main' && '1' || '0' }}");
+  });
+
+  // The installed consumer needs its own distribution from this checkout. It must run
+  // on the full and docs paths, even if the SDK or v19 gate fails (#1662).
+  it('packs the fresh build independently of the SDK and v19 gates', () => {
+    const job = jobSection('type-firewall-packed');
+    const command = 'bash scripts/smoke-packed-artifact.sh --prepared-artifacts';
+
+    expect(job).not.toMatch(/^ {4}(?:needs|if):/mu);
+    expect(job).not.toContain('GIT_WARP_DOCKER_DISTRIBUTION:');
+    expect(job).not.toContain('GIT_WARP_DOCKER_GHA_CACHE_WRITE:');
+    expect(stepRunning(job, command)).toContain('bash scripts/run-in-docker.sh');
+    expect(stepRunning(job, command)).toContain('if: ${{ !cancelled() }}');
+    expect(WORKFLOW.split(command)).toHaveLength(2);
   });
 
   it('makes type-firewall require every firewall job', () => {

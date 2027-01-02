@@ -3,7 +3,7 @@
 import { relative } from 'node:path';
 import type { TestSpecification } from 'vitest/node';
 import type ShardSelection from './ShardSelection.ts';
-import TestShardPlan from './TestShardPlan.ts';
+import TestShardPlan, { type FirstShardFiles } from './TestShardPlan.ts';
 
 /** How to partition the specifications of a lane. */
 export type PlannedShardOptions = {
@@ -13,6 +13,7 @@ export type PlannedShardOptions = {
   readonly workersPerShard: number;
   readonly weights: ReadonlyMap<string, number>;
   readonly defaultWeight: number;
+  readonly firstShard?: FirstShardFiles;
 };
 
 /** The test specifications of one shard of a lane, in run order, from a `TestShardPlan` of the whole lane. */
@@ -38,6 +39,7 @@ export default class PlannedShard {
       workersPerShard: options.workersPerShard,
       weights: options.weights,
       defaultWeight: options.defaultWeight,
+      ...(options.firstShard === undefined ? {} : { firstShard: options.firstShard }),
     });
     const specifications: TestSpecification[] = [];
     for (const path of plan.filesOf(options.selection)) {

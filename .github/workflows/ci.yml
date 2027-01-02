@@ -32,6 +32,10 @@ jobs:
   # A pull request that changes only documents runs no integration, BATS, Bun,
   # Deno, or coverage job; it runs the unit tests that read those documents.
   # A skipped job satisfies its required check. Every other event runs everything.
+  #
+  # No test job waits for this one. Each test job plans for itself in its first
+  # steps and does nothing more when the plan is docs-only; a failed plan fails
+  # the job (#1662). The aggregate jobs and test-docs-units read this job's plan.
   changes:
     runs-on: ubuntu-latest
     outputs:
@@ -42,25 +46,14 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Use Node.js
-        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
-        with:
-          node-version: '22'
       - name: Plan the test jobs
         id: plan
-        shell: bash
-        env:
-          EVENT: ${{ github.event_name }}
-          BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD: ${{ github.event.pull_request.head.sha }}
-        run: |
-          node scripts/ci/PlanCiTests.ts --event "$EVENT" --base "$BASE" --head "$HEAD" | tee -a "$GITHUB_OUTPUT"
+        uses: ./.github/actions/plan-ci-tests
 
   # ── IRONCLAD M9 static firewall ──────────────────────────────────────────
   # The `type-firewall` job below is the required aggregate status check. The
-  # short static gates share one job (type-firewall-static) and the Docker gates
-  # share another (type-firewall-docker), so each checkout, npm ci and Docker
-  # setup runs once instead of once per gate (#1327). Every gate step runs even
+  # short static gates share one job (#1327). The SDK and v19 gates share an
+  # image. The packed consumer runs alongside them (#1662). Every step runs even
   # when an earlier gate failed, so one run reports every failing gate.
   # `type-firewall-path-hygiene` is a required check of its own.
   type-firewall-static:
@@ -101,10 +94,13 @@ jobs:
         run: npm run typecheck:consumer
       - name: 'Gate 4: ESLint (typed rules + no-explicit-any)'
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: npm run lint
+        # Gate 4b reads the results of this scan for each unchanged file. The cache starts empty in each job.
+        run: |
+          npm run lint -- --concurrency auto --cache --cache-location "$RUNNER_TEMP/eslint-cache"
       - name: 'Gate 4b: Lint ratchet (zero-error invariant)'
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: npm run lint:ratchet
+        run: |
+          npm run lint:ratchet -- --concurrency auto --cache --cache-location "$RUNNER_TEMP/eslint-cache"
       - name: 'Gate 4c: Anti-sludge shell checks (junk-drawer filenames)'
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npm run lint:sludge
@@ -203,7 +199,13 @@ jobs:
       - name: 'Gate 4p: Exact committed-tree machine-path hygiene'
         run: node scripts/check-machine-local-paths.ts --tree "$GITHUB_SHA"
 
-  # Docker jobs note: each Buildx setup step in this file has `cleanup: false`.
+  # Docker jobs note: a job that starts one test container sets
+  # GIT_WARP_DOCKER_SINGLE_RUN. It builds only the system tools as an image and
+  # installs the dependencies and the source in the container, because Docker
+  # takes 20 to 40 s to pack them into layers (#1662). type-firewall-docker
+  # starts two containers, so it builds the full test image once.
+  #
+  # Each Buildx setup step in this file has `cleanup: false`.
   # The default post step removes the builder with `docker buildx rm`, which
   # took 10 to 13 s per job. GitHub deletes a hosted runner when its job ends,
   # so there is nothing to clean. Turn the cleanup on again for any job that
@@ -241,6 +243,16 @@ jobs:
       - name: Install dependencies
         id: install
         run: npm ci
+      # cargo keeps the version of each installed binary in .crates.toml and .crates2.json. With
+      # them the next step finds the pinned version and skips the 30 s build.
+      - name: Restore the pinned Wesley generator
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: wesley-cli-0.3.0-alpha.1-${{ runner.os }}-${{ runner.arch }}
+          path: |
+            ~/.cargo/bin/wesley*
+            ~/.cargo/.crates.toml
+            ~/.cargo/.crates2.json
       - name: 'Gate 5a: Install pinned Wesley generator'
         id: wesley
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
@@ -263,11 +275,35 @@ jobs:
         run: npm run test:sdk-fixture
       - name: 'Gate 5f: All twelve v19 acceptance gates'
         if: ${{ !cancelled() && steps.wesley.outcome == 'success' }}
-        run: npm run test:v19-acceptance
-      - name: Installed-package public API and attachment consumer gate
-        if: ${{ !cancelled() }}
         env:
           GIT_WARP_DOCKER_GHA_CACHE_WRITE: ${{ github.ref == 'refs/heads/main' && '1' || '0' }}
+        run: npm run test:v19-acceptance
+
+  # This consumer took 171 s after the other gates in run 53283288741.
+  # Build this checkout in its own container and pack that fresh dist/.
+  type-firewall-packed:
+    runs-on: ubuntu-latest
+    env:
+      GIT_WARP_DOCKER_GHA_CACHE: '1'
+      GIT_WARP_DOCKER_SINGLE_RUN: '1'
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          cleanup: false
+          driver: docker
+      - name: Expose the Actions cache to Docker builds
+        uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
+      - name: Restore the installed dependencies of the test container
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .test-container/dependencies.tar.zst
+          key: test-container-node22-${{ runner.os }}-${{ hashFiles('docker/Dockerfile.node22-slim', 'package.json', 'package-lock.json', 'patches/**', 'scripts/RunDockerTestContainer.sh', 'scripts/TrailerCodecDeclarationInstaller.ts', 'scripts/setup-hooks.ts', 'test/fixtures/v20-reader/package.json', 'test/fixtures/v20-reader/package-lock.json') }}
+      - name: Installed-package public API and attachment consumer gate
+        if: ${{ !cancelled() }}
         run: |
           bash scripts/run-in-docker.sh bash -c '
             set -euo pipefail
@@ -279,7 +315,7 @@ jobs:
             done
             shellcheck --rcfile=scripts/upgrade-smoke.shellcheckrc --shell=bash --severity=style --check-sourced scripts/smoke-packed-older-versions.sh
             shfmt -d scripts/smoke-packed-older-versions.sh scripts/SmokeTestDockerEntry.sh
-            bash scripts/smoke-packed-artifact.sh
+            bash scripts/smoke-packed-artifact.sh --prepared-artifacts
           '
 
   type-firewall:
@@ -288,6 +324,7 @@ jobs:
       - type-firewall-static
       - type-firewall-path-hygiene
       - type-firewall-docker
+      - type-firewall-packed
     # Runs after a failed or skipped firewall job too, so the required check fails.
     if: ${{ !cancelled() }}
     steps:
@@ -296,79 +333,96 @@ jobs:
           echo "static: ${{ needs['type-firewall-static'].result }}"
           echo "paths:  ${{ needs['type-firewall-path-hygiene'].result }}"
           echo "docker: ${{ needs['type-firewall-docker'].result }}"
+          echo "packed: ${{ needs['type-firewall-packed'].result }}"
 
           test "${{ needs['type-firewall-static'].result }}" = "success"
           test "${{ needs['type-firewall-path-hygiene'].result }}" = "success"
           test "${{ needs['type-firewall-docker'].result }}" = "success"
+          test "${{ needs['type-firewall-packed'].result }}" = "success"
 
   # ── Node test lanes ───────────────────────────────────────────────────────
   # The unit suite runs once, inside the coverage shards. The integration suite
-  # runs in parallel lanes; the writer-frontier convergence file gets its own
-  # lane. The integration shards are planned from measured file durations
-  # (scripts/test-shards/IntegrationTestWeights.ts), so the two shards take
+  # runs in parallel lanes. The integration shards are planned from measured
+  # file durations (scripts/test-shards/IntegrationTestWeights.ts), so they take
   # about the same time. `test-node (22)` is the required aggregate.
   test-integration:
-    needs: changes
-    if: ${{ needs.changes.outputs.mode != 'docs' }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3, 4, 5]
     env:
       GIT_WARP_DOCKER_GHA_CACHE: '1'
+      GIT_WARP_DOCKER_SINGLE_RUN: '1'
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
+          fetch-depth: 0
           persist-credentials: false
+      - name: Plan the test jobs
+        id: plan
+        uses: ./.github/actions/plan-ci-tests
       - name: Set up Docker Buildx
+        if: ${{ steps.plan.outputs.mode != 'docs' }}
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
           cleanup: false
           driver: docker
       - name: Expose the Actions cache to Docker builds
+        if: ${{ steps.plan.outputs.mode != 'docs' }}
         uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
-      - name: Integration tests, shard ${{ matrix.shard }} of 2
-        run: npm run test:integration:shard -- ${{ matrix.shard }}/2
-
-  test-convergence:
-    needs: changes
-    if: ${{ needs.changes.outputs.mode != 'docs' }}
-    runs-on: ubuntu-latest
-    env:
-      GIT_WARP_DOCKER_GHA_CACHE: '1'
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+      - name: Restore the installed dependencies of the test container
+        id: dependencies
+        if: ${{ steps.plan.outputs.mode != 'docs' }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          persist-credentials: false
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+          path: .test-container/dependencies.tar.zst
+          key: test-container-node22-${{ runner.os }}-${{ hashFiles('docker/Dockerfile.node22-slim', 'package.json', 'package-lock.json', 'patches/**', 'scripts/RunDockerTestContainer.sh', 'scripts/TrailerCodecDeclarationInstaller.ts', 'scripts/setup-hooks.ts', 'test/fixtures/v20-reader/package.json', 'test/fixtures/v20-reader/package-lock.json') }}
+      - name: Integration tests, shard ${{ matrix.shard }} of 5
+        if: ${{ steps.plan.outputs.mode != 'docs' }}
+        run: npm run test:integration:shard -- ${{ matrix.shard }}/5
+      # npm run test:weights reads the file durations from this report.
+      - name: Keep the shard report for the test weights
+        if: ${{ steps.plan.outputs.mode != 'docs' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          cleanup: false
-          driver: docker
-      - name: Expose the Actions cache to Docker builds
-        uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
-      - name: Writer-frontier convergence integration test
-        run: npm run test:integration:convergence
+          name: integration-shard-${{ github.event.pull_request.head.sha || github.sha }}-${{ matrix.shard }}
+          path: integration-shards/blob-${{ matrix.shard }}-5.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
 
   test-attachment-bats:
-    needs: changes
-    if: ${{ needs.changes.outputs.mode != 'docs' }}
     runs-on: ubuntu-latest
     env:
       GIT_WARP_DOCKER_GHA_CACHE: '1'
+      GIT_WARP_DOCKER_SINGLE_RUN: '1'
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
+          fetch-depth: 0
           persist-credentials: false
+      - name: Plan the test jobs
+        id: plan
+        uses: ./.github/actions/plan-ci-tests
       - name: Set up Docker Buildx
+        if: ${{ steps.plan.outputs.mode != 'docs' }}
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
           cleanup: false
           driver: docker
       - name: Expose the Actions cache to Docker builds
+        if: ${{ steps.plan.outputs.mode != 'docs' }}
         uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
+      - name: Restore the installed dependencies of the test container
+        id: dependencies
+        if: ${{ steps.plan.outputs.mode != 'docs' }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .test-container/dependencies.tar.zst
+          key: test-container-node22-${{ runner.os }}-${{ hashFiles('docker/Dockerfile.node22-slim', 'package.json', 'package-lock.json', 'patches/**', 'scripts/RunDockerTestContainer.sh', 'scripts/TrailerCodecDeclarationInstaller.ts', 'scripts/setup-hooks.ts', 'test/fixtures/v20-reader/package.json', 'test/fixtures/v20-reader/package-lock.json') }}
       - name: Neighbor-provider contract, pipe-sensitive attachment integration test, then BATS
+        if: ${{ steps.plan.outputs.mode != 'docs' }}
         run: npm run test:integration:attachment-bats
 
   test-docs-units:
@@ -377,6 +431,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       GIT_WARP_DOCKER_GHA_CACHE: '1'
+      GIT_WARP_DOCKER_SINGLE_RUN: '1'
       UNIT_TESTS: ${{ needs.changes.outputs.unit_tests }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
@@ -397,7 +452,7 @@ jobs:
 
   test-node:
     name: test-node (22)
-    needs: [changes, test-integration, test-convergence, test-attachment-bats, test-docs-units]
+    needs: [changes, test-integration, test-attachment-bats, test-docs-units]
     # Runs after a failed or skipped lane too, so the required check fails.
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
@@ -407,96 +462,156 @@ jobs:
           MODE: ${{ needs.changes.outputs.mode }}
           PLAN: ${{ needs.changes.result }}
           INTEGRATION: ${{ needs.test-integration.result }}
-          CONVERGENCE: ${{ needs.test-convergence.result }}
           ATTACHMENT_BATS: ${{ needs.test-attachment-bats.result }}
           DOCS_UNITS: ${{ needs.test-docs-units.result }}
         shell: bash
         run: |
           echo "plan: $PLAN (mode: ${MODE:-none})"
-          echo "integration: $INTEGRATION; convergence: $CONVERGENCE; attachment+bats: $ATTACHMENT_BATS; docs units: $DOCS_UNITS"
+          echo "integration: $INTEGRATION; attachment+bats: $ATTACHMENT_BATS; docs units: $DOCS_UNITS"
           # A failed or empty plan never passes: it would otherwise skip every lane.
           test "$PLAN" = success
           if [ "$MODE" = docs ]; then
             case "$DOCS_UNITS" in success|skipped) ;; *) exit 1 ;; esac
           else
             test "$INTEGRATION" = success
-            test "$CONVERGENCE" = success
             test "$ATTACHMENT_BATS" = success
           fi
 
-  test-bun:
-    needs: changes
-    # Runs after a failed plan too: a skipped job would pass its required check.
-    if: ${{ !cancelled() && needs.changes.outputs.mode != 'docs' }}
+  # Bun and Deno share one runner: the account runs at most 20 hosted jobs at a time, and a job of
+  # its own for each made one of them wait up to 143 s (#1662). `test-bun` and `test-deno` report it.
+  test-runtimes:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
+          fetch-depth: 0
           persist-credentials: false
-      - name: Run Bun integration tests
-        run: docker compose -f docker/docker-compose.test.yml run --rm test-bun
+      - name: Plan the test jobs
+        id: plan
+        uses: ./.github/actions/plan-ci-tests
+      - name: Build the Bun and Deno images
+        if: ${{ steps.plan.outputs.mode != 'docs' }}
+        # The images stay on this runner. Their compression took 13 to 26 s for each.
+        run: |
+          build() {
+            docker buildx build --progress plain --file "docker/Dockerfile.$1" \
+              --output "type=image,name=docker.io/library/docker-test-$1:latest,compression=uncompressed,unpack=true" .
+          }
+          build bun &
+          bun=$!
+          build deno
+          wait "$bun"
+      - name: Run the Bun and Deno integration tests
+        if: ${{ steps.plan.outputs.mode != 'docs' }}
+        # A failure of one runtime does not hide the result of the other.
+        run: |
+          status=0
+          docker compose -f docker/docker-compose.test.yml run --rm test-deno || { echo '::error::The Deno integration tests failed'; status=1; }
+          docker compose -f docker/docker-compose.test.yml run --rm test-bun || { echo '::error::The Bun integration tests failed'; status=1; }
+          exit "$status"
+
+  test-bun:
+    needs: test-runtimes
+    # Runs after a failed or skipped job too, so the required check fails.
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require the Bun integration tests to pass
+        env:
+          RUNTIMES: ${{ needs.test-runtimes.result }}
+        run: test "$RUNTIMES" = success
 
   test-deno:
-    needs: changes
-    # Runs after a failed plan too: a skipped job would pass its required check.
-    if: ${{ !cancelled() && needs.changes.outputs.mode != 'docs' }}
+    needs: test-runtimes
+    # Runs after a failed or skipped job too, so the required check fails.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-        with:
-          persist-credentials: false
-      - name: Run Deno integration tests
-        run: docker compose -f docker/docker-compose.test.yml run --rm test-deno
+      - name: Require the Deno integration tests to pass
+        env:
+          RUNTIMES: ${{ needs.test-runtimes.result }}
+        run: test "$RUNTIMES" = success
 
-  # The one unit-suite run: every unit test, with coverage, in 6 shards of one
-  # instrumented worker each (the #939 bound). Each shard writes a Vitest blob
-  # report; coverage-threshold merges the 6 reports, refuses an incomplete shard
-  # or file set, and applies the threshold to the merged report (#1327). The
-  # shards are planned from measured file durations
+  # The one unit-suite run: every unit test, with coverage, in 8 shards of two
+  # instrumented workers each. A shard has the 4 CPUs of its runner to itself;
+  # the bound of one worker (#882, #939) is for a full run in a small container.
+  # Each shard writes a Vitest blob report; coverage-threshold merges the 8
+  # reports, refuses an incomplete shard or file set, and applies the threshold
+  # to the merged report (#1327). The shards are planned from measured file durations
   # (scripts/test-shards/CoverageTestWeights.ts), so they take about the same
   # time: coverage-threshold waits for the slowest one.
   coverage-shard:
-    needs: changes
-    if: ${{ needs.changes.outputs.mode != 'docs' }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     env:
       GIT_WARP_DOCKER_GHA_CACHE: '1'
+      GIT_WARP_DOCKER_SINGLE_RUN: '1'
     steps:
-      # Measure the pull request head itself, not refs/pull/N/merge: the artifact is named
-      # for the head, and coverage:touched maps the head's diff onto it (#1297).
+      # Plan from the same test sources as changes, including tests added on the base.
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
           persist-credentials: false
+      - name: Plan the test jobs
+        id: plan
+        uses: ./.github/actions/plan-ci-tests
+      # Measure the PR head itself (#1297). Switch before hashing the dependency inputs.
+      - name: Select the commit named by the coverage artifact
+        if: ${{ steps.plan.outputs.mode != 'docs' }}
+        env:
+          MEASURED_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          git switch --detach "$MEASURED_COMMIT"
+          test "$(git rev-parse HEAD)" = "$MEASURED_COMMIT"
       - name: Set up Docker Buildx
+        if: ${{ steps.plan.outputs.mode != 'docs' }}
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
           cleanup: false
           driver: docker
       - name: Expose the Actions cache to Docker builds
+        if: ${{ steps.plan.outputs.mode != 'docs' }}
         uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
-      - name: 'Gate 9a: Unit tests with coverage, shard ${{ matrix.shard }} of 6'
-        run: npm run test:coverage:shard -- ${{ matrix.shard }}/6
+      - name: Restore the installed dependencies of the test container
+        id: dependencies
+        if: ${{ steps.plan.outputs.mode != 'docs' }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .test-container/dependencies.tar.zst
+          key: test-container-node22-${{ runner.os }}-${{ hashFiles('docker/Dockerfile.node22-slim', 'package.json', 'package-lock.json', 'patches/**', 'scripts/RunDockerTestContainer.sh', 'scripts/TrailerCodecDeclarationInstaller.ts', 'scripts/setup-hooks.ts', 'test/fixtures/v20-reader/package.json', 'test/fixtures/v20-reader/package-lock.json') }}
+      - name: 'Gate 9a: Unit tests with coverage, shard ${{ matrix.shard }} of 8'
+        if: ${{ steps.plan.outputs.mode != 'docs' }}
+        env:
+          GIT_WARP_DOCKER_SAVE_DEPENDENCIES: ${{ matrix.shard == 1 && '1' || '0' }}
+          # scripts/test-shards/DistributionTests.ts: only shard 1 runs tests that read dist/.
+          GIT_WARP_DOCKER_DISTRIBUTION: ${{ matrix.shard == 1 && '1' || '0' }}
+        run: npm run test:coverage:shard -- ${{ matrix.shard }}/8
       - name: Hand the shard report to coverage-threshold
+        if: ${{ steps.plan.outputs.mode != 'docs' }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: coverage-shard-${{ github.event.pull_request.head.sha || github.sha }}-${{ matrix.shard }}
-          path: coverage-shards/blob-${{ matrix.shard }}-6.json
+          path: coverage-shards/blob-${{ matrix.shard }}-8.json
           if-no-files-found: error
           overwrite: true
           retention-days: 1
+      # Shard 1 writes the archive once for each set of dependencies; every lane reads it.
+      - name: Keep the installed dependencies for the next runs
+        if: ${{ steps.plan.outputs.mode != 'docs' && matrix.shard == 1 && steps.dependencies.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .test-container/dependencies.tar.zst
+          key: test-container-node22-${{ runner.os }}-${{ hashFiles('docker/Dockerfile.node22-slim', 'package.json', 'package-lock.json', 'patches/**', 'scripts/RunDockerTestContainer.sh', 'scripts/TrailerCodecDeclarationInstaller.ts', 'scripts/setup-hooks.ts', 'test/fixtures/v20-reader/package.json', 'test/fixtures/v20-reader/package-lock.json') }}
 
   coverage-threshold:
     needs: [changes, coverage-shard]
     # Runs after a failed shard too, so the required check fails instead of being skipped.
     if: ${{ !cancelled() && needs.changes.outputs.mode != 'docs' }}
     runs-on: ubuntu-latest
-    env:
-      GIT_WARP_DOCKER_GHA_CACHE: '1'
     steps:
       - name: Require every coverage shard to pass
         env:
@@ -514,13 +629,34 @@ jobs:
           # Gate 9b needs the merge base of the head and its base branch.
           fetch-depth: 0
           persist-credentials: false
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # The runner's own Node.js may be too old to run TypeScript files.
+      - name: Use Node.js
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
         with:
-          cleanup: false
-          driver: docker
-      - name: Expose the Actions cache to Docker builds
-        uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
+          node-version: '22'
+          cache: 'npm'
+      # The merge copies this tree and its dependencies into its container. No test runs here, so the
+      # job does not build the test image (#1662). Shard 1 of this run keeps a missing archive.
+      - name: Restore the installed dependencies of the test container
+        id: dependencies
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .test-container/dependencies.tar.zst
+          key: test-container-node22-${{ runner.os }}-${{ hashFiles('docker/Dockerfile.node22-slim', 'package.json', 'package-lock.json', 'patches/**', 'scripts/RunDockerTestContainer.sh', 'scripts/TrailerCodecDeclarationInstaller.ts', 'scripts/setup-hooks.ts', 'test/fixtures/v20-reader/package.json', 'test/fixtures/v20-reader/package-lock.json') }}
+      # Gate 9b runs on the host. It reads the changed files with the TypeScript parser.
+      - name: Install the dependencies of the gates
+        env:
+          PUPPETEER_SKIP_DOWNLOAD: 'true'
+          RESTORED: ${{ steps.dependencies.outputs.cache-hit }}
+        shell: bash
+        run: |
+          docker pull --quiet node:22-slim &
+          if [ "$RESTORED" = true ]; then
+            zstd --decompress --stdout .test-container/dependencies.tar.zst | tar -xf - ./node_modules/typescript ./node_modules/zod
+          else
+            npm ci --ignore-scripts
+          fi
+          wait "$!"
       - name: Collect the shard reports of this head
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -528,7 +664,7 @@ jobs:
           path: coverage-shards
           merge-multiple: true
       - name: 'Gate 9: Merge the coverage shards and apply the V18 optic coverage threshold'
-        run: npm run test:coverage:merge -- 6
+        run: npm run test:coverage:merge -- 8 --installed-dependencies
       # The commands refuse an artifact whose measured commit is not the requested head.
       - name: Validate the merged report and record its measured commit
         env:
@@ -549,19 +685,6 @@ jobs:
               raise SystemExit("Missing file coverage in Clover report")
           PY
           git rev-parse HEAD > coverage/measured-commit.txt
-      # The runner's own Node.js may be too old to run TypeScript files.
-      - name: Use Node.js
-        if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
-        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
-        with:
-          node-version: '22'
-          cache: 'npm'
-      # The gate reads the changed files with the TypeScript parser.
-      - name: Install dependencies
-        if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
-        env:
-          PUPPETEER_SKIP_DOWNLOAD: 'true'
-        run: npm ci --ignore-scripts
       # A pull request starts at its merge base with the current tip of its base branch, so
       # commits of main that the head merged are not its change. A merge-queue entry starts at
       # the commit it was built on. A push has no change to compare: its lines were gated before.

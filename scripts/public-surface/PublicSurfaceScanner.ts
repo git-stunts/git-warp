@@ -8,6 +8,7 @@ import SurfaceRefusal from './SurfaceRefusal.ts';
 import CoordinateIdentityIndex from './CoordinateIdentityIndex.ts';
 import { declaredNames, originalSymbol, runtimeExport } from './CompilerPublicSymbols.ts';
 import forbiddenPublicNouns from './ForbiddenPublicNoun.ts';
+import createLibrarySharingProgram from '../package-payload/createLibrarySharingProgram.ts';
 import packageDeclarationDiagnostics from '../package-payload/PackageDeclarationDiagnostics.ts';
 
 /** Package artifacts, not a hand-maintained root barrel list, select the scope. */
@@ -23,7 +24,7 @@ export default class PublicSurfaceScanner {
     const entries = new PackageExportReader(this.root).read();
     if (entries instanceof SurfaceRefusal) return entries;
     const declarations = [...new Set(entries.map((entry) => resolve(this.root, entry.declaration())))];
-    const program = ts.createProgram(declarations, compilerOptions());
+    const program = createLibrarySharingProgram(declarations, compilerOptions());
     const errors = packageDeclarationDiagnostics(program);
     if (errors.length > 0) return new SurfaceRefusal(`Public declarations have ${errors.length} compiler diagnostics`);
     return this.scanEntries(program, entries);
@@ -51,7 +52,7 @@ export default class PublicSurfaceScanner {
   }
 
   private runtimeFindings(program: ts.Program, entry: PublicExportTarget, declared: readonly ts.Symbol[]): readonly SurfaceFinding[] | SurfaceRefusal {
-    const runtime = ts.createProgram([resolve(this.root, entry.target)], { ...compilerOptions(), allowJs: true });
+    const runtime = createLibrarySharingProgram([resolve(this.root, entry.target)], { ...compilerOptions(), allowJs: true });
     const exports = moduleExports(runtime, resolve(this.root, entry.target));
     if (exports instanceof SurfaceRefusal) return exports;
     const expected = new Set(declared.filter((symbol) => runtimeExport(program.getTypeChecker(), symbol)).map((symbol) => symbol.getName()));

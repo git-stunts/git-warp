@@ -18,7 +18,8 @@ trap cleanup EXIT
 mkdir -p "$PACK_DIR" "$CONSUMER_DIR"
 
 cd "$ROOT"
-npm run build --silent
+# The test image and the test container hold a fresh build of this tree.
+[[ -d dist ]] || npm run build --silent
 TARBALL_NAME=$(npm pack \
   --pack-destination "$PACK_DIR" \
   --ignore-scripts \

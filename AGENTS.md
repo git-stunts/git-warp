@@ -565,15 +565,16 @@ says where each check runs.
   (unpacked bytes, packed bytes, and entry count) are a budget that every PR
   shares. `bash scripts/run-in-docker.sh npm run check:package-payload` prints
   the current numbers. PR CI fails over the limit (the packed-consumer
-  step of `type-firewall-docker`, the BATS cases in the
+  step of `type-firewall-packed`, the BATS cases in the
   `test-attachment-bats` lane of `test-node (22)`, and `preflight` on release PRs). Do not raise the limit. A PR that does not fit
   waits for headroom or frees bytes itself.
 - CI test plan: a pull request whose every changed path is a document
   (Markdown outside `test/`, anything under `docs/` or `.github/ISSUE_TEMPLATE/`,
   `LICENSE`, `NOTICE`) skips the integration, BATS, Bun, Deno, and coverage
-  jobs and runs only the unit tests that name a changed document
-  (`scripts/ci/CiTestPlan.ts`). Pushes to `main`, tags, and merge-queue runs
-  always run every job. The six `coverage-shard` jobs run the unit suite
+  tests and runs only the unit tests that name a changed document
+  (`scripts/ci/CiTestPlan.ts`). Each of those jobs makes that plan itself, so
+  none waits for the `changes` job. Pushes to `main`, tags, and merge-queue runs
+  always run every job. The eight `coverage-shard` jobs run the unit suite
   once per change, and `coverage-threshold` merges their reports. PR jobs
   measure the pull request head. Merge-queue jobs measure the queue head.
   A docs-only PR runs its selected units in `test-docs-units`. A document
