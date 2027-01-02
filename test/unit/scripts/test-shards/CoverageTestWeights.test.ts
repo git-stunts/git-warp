@@ -17,7 +17,7 @@ import TestShardPlan from '../../../../scripts/test-shards/TestShardPlan.ts';
 
 const UNIT_ROOT = 'test/unit';
 const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/u;
-const SHARDS = 10;
+const SHARDS = 8;
 const WORKERS_PER_SHARD = 2;
 /** The modeled time of the longest shard may be at most this much above an equal split. */
 const MAXIMUM_IMBALANCE = 0.1;
