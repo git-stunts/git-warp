@@ -59,8 +59,9 @@ class ShardLoad {
  * The plan is a deterministic longest-processing-time schedule. It models each shard as
  * `workersPerShard` workers and gives each file, heaviest first, to the worker with the
  * least load. A tie goes to the shard with the least total load, then to the lowest shard and
- * worker, so each shard gets a file before a shard gets its second one. Within a shard, files
- * are ordered heaviest first, which is the order the runner hands them to Vitest. With equal
+ * worker, so each shard gets a file before a shard gets its second one. Within a shard, the
+ * files without a measured weight come first and then the others, heaviest first. Vitest gets them in
+ * this order. A new file can be slow: at the end it would run beside idle workers. With equal
  * weights and one worker per shard, the plan deals the files out in path order. Shard 1 gets each
  * file of `firstShard`, and fewer other files, because its workers start after the preparation.
  *
@@ -92,7 +93,10 @@ export default class TestShardPlan {
       const free = shards.reduce((best, shard) => (shard.startsBefore(best) ? shard : best));
       (firstShard?.paths.has(entry.path) === true ? first : free).add(entry);
     }
-    const plan = new TestShardPlan(shards.map((shard) => shard.paths));
+    const plan = new TestShardPlan(shards.map(({ paths: files }) => [
+      ...files.filter((path) => !weights.has(path)),
+      ...files.filter((path) => weights.has(path)),
+    ]));
     plan.verifyCovers(paths);
     plan.verifyFilled();
     return plan;

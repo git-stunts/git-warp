@@ -23,7 +23,7 @@ const REPORT_DIRECTORY = 'integration-shards';
 
 /**
  * Runs shard `<index>/<count>` of the integration lane, partitioned by measured file
- * durations (`TestShardPlan`), with the shard's files started heaviest first.
+ * durations (`TestShardPlan`), with the shard's files started in the order of the plan.
  */
 async function runIntegrationShard(): Promise<void> {
   const [shardArgument, ...args] = process.argv.slice(2);

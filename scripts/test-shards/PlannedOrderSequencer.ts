@@ -3,7 +3,7 @@
 import { BaseSequencer, type TestSpecification } from 'vitest/node';
 
 /**
- * The Vitest sequencer class that starts the files of a shard in plan order, heaviest first.
+ * The Vitest sequencer class that starts the files of a shard in plan order.
  * With more than one worker, a slow file that starts last would run alone at the end.
  */
 export function plannedOrderSequencer(moduleIds: readonly string[]): typeof BaseSequencer {

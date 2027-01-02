@@ -42,11 +42,12 @@ describe('TestShardPlan', () => {
     expect(plan(['a', 'b', 'c'], 2, 3).shards).toEqual([['a', 'c'], ['b']]);
   });
 
-  it('orders each shard heaviest first, then by path, and weighs unnamed files with the default', () => {
-    const weights = new Map([['z', 9], ['gone', 50]]);
-    const shards = plan(['a', 'b', 'z'], 1, 1, weights, 2).shards;
+  // Oracle: CI run 52851464883. A new file of 97 s had no weight, started last, and ran alone in its shard.
+  it('starts the files without a weight, by path, and then the others, heaviest first', () => {
+    const weights = new Map([['y', 5], ['z', 9], ['gone', 50]]);
+    const shards = plan(['a', 'b', 'y', 'z'], 1, 1, weights, 2).shards;
 
-    expect(shards).toEqual([['z', 'a', 'b']]);
+    expect(shards).toEqual([['a', 'b', 'z', 'y']]);
   });
 
   it('gives shard 1 the files that need its preparation, and less other work for the time that it takes', () => {

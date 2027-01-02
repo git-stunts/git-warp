@@ -70,7 +70,7 @@ async function runCoverageTests(): Promise<void> {
 }
 
 /**
- * Runs shard `selection` of the coverage suite, heaviest file first, and writes its results
+ * Runs shard `selection` of the coverage suite in the order of the plan, and writes its results
  * and coverage map as a Vitest blob report for `runMerge`.
  */
 async function runShard(selection: ShardSelection, args: readonly string[]): Promise<void> {
