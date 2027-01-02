@@ -17,8 +17,8 @@ import ConeRecordCborCodec from '../../../../../src/infrastructure/adapters/Cone
 import { CborCodec } from '../../../../../src/infrastructure/codecs/CborCodec.ts';
 import ConeHistoryGenerator, { interleave, type ConeHistoryShape } from '../../../../helpers/ConeHistoryGenerator.ts';
 import InMemoryConeRecordStore from '../../../../helpers/InMemoryConeRecordStore.ts';
-import PresenceSelectionReader from '../../../../helpers/retained/PresenceSelectionReader.ts';
 import { createRng } from '../../../../helpers/seededRng.ts';
+import selectedIds from '../../../../helpers/selectedIds.ts';
 
 /** The fixed CI seed. A second pass runs when WARP_SELECTION_FUZZ_SEED names another seed. */
 const FIXED_SEED = 1293;
@@ -26,7 +26,10 @@ const EXTRA_SEED = process.env['WARP_SELECTION_FUZZ_SEED'];
 const HISTORIES = 12;
 const ORDERS = 3;
 const SETS: readonly ConeDotSet[] = ['node', 'edge'];
-const KEYS = ['title', 'score', 'kind', '_content', 'never-written'];
+const SELECTORS = [
+  ...['title', 'score', 'kind', '_content', 'never-written'].map((key) => ({ index: SelectionIndex.property(key), criteria: { properties: [key] } })),
+  { index: SelectionIndex.content(), criteria: { content: true } },
+];
 const codec = new ConeRecordCborCodec(new CborCodec());
 
 const SHAPES: ReadonlyArray<{ readonly name: string; readonly shape: ConeHistoryShape }> = [
@@ -65,11 +68,10 @@ type Totals = { selections: number; members: number; emptyBlocks: number };
 
 async function checkRoot(store: InMemoryConeRecordStore, root: ConeRoot, state: WarpState, totals: Totals): Promise<void> {
   const expected = reduced(state);
-  const reader = new PresenceSelectionReader(store);
   for (const set of SETS) {
-    for (const index of [...KEYS.map((key) => SelectionIndex.property(key)), SelectionIndex.content()]) {
+    for (const { index, criteria } of SELECTORS) {
       const name = `${set} ${index.toString()}`;
-      const { owners } = await reader.select(root, set, index);
+      const owners = await selectedIds({ store, root }, set, criteria);
       expect(owners, name).toEqual(expected.get(name) ?? []);
       totals.selections += 1;
       totals.members += owners.length;

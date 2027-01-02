@@ -5,7 +5,6 @@ import { afterEach, describe, expect, it } from 'vitest';
 import Plumbing from '@git-stunts/plumbing';
 import PatchEntry from '../../../../src/domain/artifacts/PatchEntry.ts';
 import { Dot } from '../../../../src/domain/crdt/Dot.ts';
-import SelectionIndex from '../../../../src/domain/retained/SelectionIndex.ts';
 import ConeFold from '../../../../src/domain/services/cone/ConeFold.ts';
 import ConeFolded from '../../../../src/domain/services/cone/ConeFolded.ts';
 import ConeFoldSession from '../../../../src/domain/services/cone/ConeFoldSession.ts';
@@ -22,7 +21,7 @@ import Patch from '../../../../src/domain/types/Patch.ts';
 import GitConeRecordStoreAdapter from '../../../../src/infrastructure/adapters/GitConeRecordStoreAdapter.ts';
 import GitTimelineHistoryAdapter from '../../../../src/infrastructure/adapters/GitTimelineHistoryAdapter.ts';
 import { CborCodec } from '../../../../src/infrastructure/codecs/CborCodec.ts';
-import PresenceSelectionReader from '../../../helpers/retained/PresenceSelectionReader.ts';
+import selectedIds from '../../../helpers/selectedIds.ts';
 import SequenceRandomPort from '../../../helpers/SequenceRandomPort.ts';
 
 const directories: string[] = [];
@@ -73,7 +72,7 @@ async function records({ plumbing }: Git, root: ConeRoot): Promise<string[]> {
   return (await plumbing.execute({ args: ['ls-tree', '-r', root.revision()] })).trim().split('\n');
 }
 
-const TITLE = SelectionIndex.property('title');
+const TITLE = { properties: ['title'] };
 const add = new Dot('w1', 1);
 const ADDED = patch('w1', 1, [new NodeAdd('a', add)]);
 
@@ -99,7 +98,7 @@ describe('presence records in Git (#816 S3, #1293)', () => {
       const backward = await fold(git, [...prefix, second, first]);
       expect(await records(git, backward)).toEqual(await records(git, forward));
       expect(backward.revision()).toBe(forward.revision());
-      expect((await new PresenceSelectionReader(git.open()).select(forward, 'node', TITLE)).owners).toEqual(shown);
+      expect(await selectedIds({ store: git.open(), root: forward }, 'node', TITLE)).toEqual(shown);
     });
   }
 
@@ -118,6 +117,6 @@ describe('presence records in Git (#816 S3, #1293)', () => {
     const backward = await fold(git, [...prefix, ...readded, set]);
     expect(await records(git, backward)).toEqual(await records(git, forward));
     expect(backward.revision()).toBe(forward.revision());
-    expect((await new PresenceSelectionReader(git.open()).select(forward, 'edge', TITLE)).owners).toEqual([]);
+    expect(await selectedIds({ store: git.open(), root: forward }, 'edge', TITLE)).toEqual([]);
   });
 });

@@ -47,6 +47,7 @@ afterEach(() => {
   vi.doUnmock('node:stream/consumers');
   vi.doUnmock('../../performance/selection-cost/SelectionWorkloadCatalog.ts');
   vi.doUnmock('../../performance/selection-cost/SelectionCostRunner.ts');
+  vi.doUnmock('../../performance/selection-memory/SelectionReadMeasure.ts');
   vi.doUnmock('../../../src/domain/services/cone/ConeFoldSession.ts');
   vi.doUnmock('../../../src/domain/services/cone/ConeFold.ts');
 });
@@ -83,6 +84,34 @@ describe('selection cost benchmark entry points (#816)', () => {
       expect(line).toContain(field);
     }
     expect(result.exitCode).toBeUndefined();
+  });
+
+  it('pages through selections that few and most elements of the witness history match, and checks how many they give', async () => {
+    // The first patch removes 50 of its nodes, so none of its edges is present; the second has the `rare` node and edge.
+    const result = await run('selection-memory-witness.ts', ['500', '1']);
+    const line = result.stdout.split('\n').find((candidate) => candidate.startsWith('SELECTION_WITNESS '));
+    const { reads } = JSON.parse(line?.slice('SELECTION_WITNESS '.length) ?? '{}');
+    const memory = { peakRssBytes: expect.any(Number), peakHeapUsedBytes: expect.any(Number), peakArrayBuffersBytes: expect.any(Number) };
+    expect(reads).toEqual([
+      { selection: 'nodes few', expected: 1, selected: 1, pages: 1, ...memory },
+      { selection: 'nodes most', expected: 315, selected: 315, pages: 1, ...memory },
+      { selection: 'edges few', expected: 1, selected: 1, pages: 1, ...memory },
+      { selection: 'edges most', expected: 45, selected: 45, pages: 1, ...memory },
+    ]);
+    expect(result.exitCode).toBeUndefined();
+  });
+
+  it('sets exit code 1 when a witness selection does not give every element it must', async () => {
+    vi.doMock('../../performance/selection-memory/SelectionReadMeasure.ts', () => ({
+      default: class {
+        run(selection: string, _plan: object, expected: number): Promise<object> {
+          return Promise.resolve({ selection, expected, selected: selection === 'edges most' ? expected - 1 : expected });
+        }
+      },
+    }));
+    const result = await run('selection-memory-witness.ts', ['500', '1']);
+    expect(result.stdout).toContain('"selection":"edges most","expected":45,"selected":44');
+    expect(result.exitCode).toBe(1);
   });
 
   it('measures every workload at 30,000 F1 patches when no argument names a size or a workload', async () => {

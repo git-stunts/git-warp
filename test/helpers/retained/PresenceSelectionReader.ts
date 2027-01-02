@@ -1,6 +1,5 @@
-// Test-support verifier. Production code does not read the presence indexes today.
-// The tests use it to verify the persisted presence records that the cone fold
-// writes (#1293). #816 S4 (the selection query plane) adds the production read.
+// Test-support reader of the presence indexes from before #816 S4 (#1293). Only its own test,
+// ConePresenceRead.test.ts, uses it. Other tests read through `selectedIds`, the production read.
 
 import ConeRecordError from '../../../src/domain/errors/ConeRecordError.ts';
 import type GraphOrdinal from '../../../src/domain/retained/GraphOrdinal.ts';
