@@ -102,7 +102,7 @@ describe('CI Node test lanes', () => {
     expect(shards).toContain('fail-fast: false');
     expect(shards).toContain('name: coverage-shard-${{ github.event.pull_request.head.sha || github.sha }}-${{ matrix.shard }}');
     expect(shards).toContain('path: coverage-shards/blob-${{ matrix.shard }}-10.json');
-    expect(shards).toContain('ref: ${{ github.event.pull_request.head.sha || github.sha }}');
+    expect(shards).toContain('MEASURED_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}');
     expect(merge).toContain('needs: [changes, coverage-shard]');
     expect(merge).toContain("if: ${{ !cancelled() && needs.changes.outputs.mode != 'docs' }}");
     expect(merge).toContain('test "$SHARDS" = success');
@@ -268,6 +268,23 @@ describe('CI Node test lanes', () => {
     // The archive of the dependencies is not a check: its step has a condition of its own.
     for (const step of steps.slice(plan + 1).filter((each) => !each.includes('uses: actions/cache/save@'))) {
       expect(step).toContain("        if: ${{ steps.plan.outputs.mode != 'docs' }}\n");
+    }
+  });
+
+  // A base-only integration test can reference the edited document, making the merge
+  // tree require full coverage even when the head alone would classify the PR as docs.
+  it('plans from identical merge sources before switching coverage to the measured head', () => {
+    for (const name of ['changes', ...SELF_PLANNED_JOBS]) {
+      const [before, after] = jobSection(name).split('uses: ./.github/actions/plan-ci-tests');
+      expect(before).toContain('uses: actions/checkout@');
+      expect(before).not.toMatch(/^ +ref:|git (?:checkout|switch)/mu);
+      expect(after).toBeDefined();
+      if (name === 'coverage-shard') {
+        const measurement = after?.split('uses: actions/cache/restore@')[0];
+        expect(measurement).toContain('MEASURED_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}');
+        expect(measurement).toContain('git switch --detach "$MEASURED_COMMIT"');
+        expect(measurement).toContain('test "$(git rev-parse HEAD)" = "$MEASURED_COMMIT"');
+      }
     }
   });
 

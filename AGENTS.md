@@ -565,7 +565,7 @@ says where each check runs.
   (unpacked bytes, packed bytes, and entry count) are a budget that every PR
   shares. `bash scripts/run-in-docker.sh npm run check:package-payload` prints
   the current numbers. PR CI fails over the limit (the packed-consumer
-  step of `type-firewall-docker`, the BATS cases in the
+  step of `type-firewall-packed`, the BATS cases in the
   `test-attachment-bats` lane of `test-node (22)`, and `preflight` on release PRs). Do not raise the limit. A PR that does not fit
   waits for headroom or frees bytes itself.
 - CI test plan: a pull request whose every changed path is a document

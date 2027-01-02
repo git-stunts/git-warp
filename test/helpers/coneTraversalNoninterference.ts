@@ -184,8 +184,19 @@ function continuationOf(receipt: OpticReceipt): PageContinuation | null {
   return receipt instanceof CompletedObservationReceipt && receipt.coverage instanceof ContinuedCoverage ? receipt.coverage.continuation : null;
 }
 
+type TraversalPage = {
+  readonly readings: readonly string[];
+  readonly status: OpticReceipt['status'];
+  readonly cause: OpticReceipt['cause'];
+  readonly coverage: string | null;
+  readonly records: number;
+  readonly bytes: number;
+  readonly aggregate: Pick<OpticReceipt['aggregate'], 'pages' | 'records' | 'bytes'>;
+  readonly continues: boolean;
+};
+
 /** The public trace of one traversal session: every page, to the page that does not continue. */
-export async function trace({ store, feed, lane }: Fixture, mode: Mode, run: Run): Promise<object[]> {
+export async function trace({ store, feed, lane }: Fixture, mode: Mode, run: Run): Promise<readonly TraversalPage[]> {
   const access = new Access(run.records, run.bytes, run.grant);
   const executor = new ConeReadExecutor({
     graph: GRAPH, access, cone: async () => await Promise.resolve(lane),
@@ -193,7 +204,7 @@ export async function trace({ store, feed, lane }: Fixture, mode: Mode, run: Run
     ...(run.guard === undefined ? {} : { traversalGuard: { maxPhysicalRecords: run.guard } }),
   });
   const asked = new TraversalQuestion(mode.aperture, PageSize.of(run.size));
-  const pages: object[] = [];
+  const pages: TraversalPage[] = [];
   let continuation: PageContinuation | null = null;
   do {
     const observation = await executor.read({ observer: OBSERVER, purpose: PURPOSE, budget: null, question: asked, continuation });
@@ -205,7 +216,7 @@ export async function trace({ store, feed, lane }: Fixture, mode: Mode, run: Run
     const receipt = await observation.receipt;
     continuation = continuationOf(receipt);
     pages.push({
-      readings, status: receipt.status, cause: 'cause' in receipt ? receipt.cause : null,
+      readings, status: receipt.status, cause: receipt.cause,
       coverage: receipt instanceof CompletedObservationReceipt ? receipt.coverage.constructor.name : null,
       records: receipt.records, bytes: receipt.bytes, aggregate: { ...receipt.aggregate }, continues: continuation !== null,
     });
@@ -213,16 +224,21 @@ export async function trace({ store, feed, lane }: Fixture, mode: Mode, run: Run
   return pages;
 }
 
-export const readingsOf = (pages: readonly object[]): string[] => pages.flatMap((page) => ('readings' in page && Array.isArray(page.readings) ? page.readings.map(String) : []));
-export const last = (pages: readonly object[]): object => pages[pages.length - 1] ?? {};
+export const readingsOf = (pages: readonly TraversalPage[]): string[] => pages.flatMap((page) => page.readings);
+
+export function last(pages: readonly TraversalPage[]): TraversalPage {
+  const page = pages.at(-1);
+  if (page === undefined) throw new Error('A traversal must produce a receipt even for an empty result');
+  return page;
+}
 
 /** What a complete traversal of the mode's own graph costs the observer. */
 export async function completionCost(mode: Mode): Promise<{ readonly records: number; readonly bytes: number }> {
   const pages = await trace(fixture(mode, 0, 'distinct'), mode, { records: [AMPLE], size: 100 });
   expect(pages).toHaveLength(1);
   expect(pages[0]).toMatchObject({ readings: mode.readings, status: 'completed', coverage: 'CompleteCoverage', continues: false });
-  const [page] = pages;
-  return page !== undefined && 'records' in page && 'bytes' in page ? { records: Number(page.records), bytes: Number(page.bytes) } : { records: 0, bytes: 0 };
+  const { records, bytes } = last(pages);
+  return { records, bytes };
 }
 
 /** The records a session has charged when it has emitted the first `emitted` readings: the origin, the readings and the nodes they keep. */
@@ -230,8 +246,10 @@ export async function prefixRecords(mode: Mode, emitted: number): Promise<number
   if (emitted === 0) {
     return 1;
   }
-  const [page] = await trace(fixture(mode, 0, 'distinct'), mode, { records: [AMPLE], size: emitted });
-  return page !== undefined && 'records' in page ? Number(page.records) : 0;
+  const pages = await trace(fixture(mode, 0, 'distinct'), mode, { records: [AMPLE], size: emitted });
+  const [first] = pages;
+  if (first === undefined) throw new Error('The traversal prefix needs a first page');
+  return first.records;
 }
 
 /** The cone records one unbounded page asks its store for, counted by the store. */

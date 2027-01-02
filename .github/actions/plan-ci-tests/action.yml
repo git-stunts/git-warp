@@ -1,8 +1,8 @@
 name: Plan the CI tests
 description: >-
   Decides from the changed paths whether the run is docs-only. Each test job plans for itself, so
-  no job waits for another one before it starts (#1662). The plan is a function of the base and
-  head commits, so every job of a run gets the same answer. Check out with fetch-depth 0 first.
+  no job waits for another one before it starts (#1662). All jobs use the same base and head commits and read test
+  sources from the event checkout. Check out with fetch-depth 0 and the default ref first.
 outputs:
   mode:
     description: docs when every changed path is a document, else full

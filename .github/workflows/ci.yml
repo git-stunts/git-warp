@@ -550,16 +550,23 @@ jobs:
       GIT_WARP_DOCKER_GHA_CACHE: '1'
       GIT_WARP_DOCKER_SINGLE_RUN: '1'
     steps:
-      # Measure the pull request head itself, not refs/pull/N/merge: the artifact is named
-      # for the head, and coverage:touched maps the head's diff onto it (#1297).
+      # Plan from the same test sources as changes, including tests added on the base.
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - name: Plan the test jobs
         id: plan
         uses: ./.github/actions/plan-ci-tests
+      # Measure the PR head itself (#1297). Switch before hashing the dependency inputs.
+      - name: Select the commit named by the coverage artifact
+        if: ${{ steps.plan.outputs.mode != 'docs' }}
+        env:
+          MEASURED_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          git switch --detach "$MEASURED_COMMIT"
+          test "$(git rev-parse HEAD)" = "$MEASURED_COMMIT"
       - name: Set up Docker Buildx
         if: ${{ steps.plan.outputs.mode != 'docs' }}
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1

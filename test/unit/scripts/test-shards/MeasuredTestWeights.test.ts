@@ -55,6 +55,20 @@ describe('npm run test:weights', () => {
     return root;
   }
 
+  it('round-trips apostrophes and backslashes in measured file names', () => {
+    const root = fixture();
+    const path = "test/unit/reader's\\copy.test.ts";
+    const weights = MeasuredTestWeights.fromSamples([{ path, seconds: 2 }]);
+    const source = weights.toModule({ table: 'WEIGHTS', defaultWeight: 'DEFAULT', command: 'sample' });
+    writeFileSync(join(root, 'weights.ts'), source);
+    const read = spawnSync(process.execPath, ['--input-type=module', '--eval',
+      "import { WEIGHTS } from './weights.ts'; process.stdout.write(JSON.stringify([...WEIGHTS]));",
+    ], { cwd: root, encoding: 'utf8', timeout: RUN_TIMEOUT });
+
+    expect(read.status, read.stderr).toBe(0);
+    expect(read.stdout).toBe(JSON.stringify([[path, 2]]));
+  });
+
   it('writes the table of a lane from the blob reports of its shards', () => {
     const root = fixture();
     mkdirSync(join(root, 'reports/shard-1'), { recursive: true });

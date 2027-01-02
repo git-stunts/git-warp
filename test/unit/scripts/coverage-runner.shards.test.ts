@@ -139,9 +139,11 @@ esac
 `, { mode: 0o755 });
     spawnSync('git', ['init', '-q'], { cwd: root });
     spawnSync('git', ['add', 'src', 'test', 'package.json', 'vitest.config.ts', 'scripts'], { cwd: root });
+    const search = spawnSync('getconf', ['PATH'], { encoding: 'utf8', timeout: RUN_TIMEOUT });
+    expect(search.status, search.stderr).toBe(0);
     const merge = (status: string) => spawnSync('bash', ['scripts/run-coverage-merge.sh', '2', '--installed-dependencies'], {
       cwd: root, encoding: 'utf8', timeout: RUN_TIMEOUT,
-      env: { ...process.env, PATH: `${join(root, 'bin')}:${process.env['PATH'] ?? ''}`, ROOT_UNDER_TEST: root, MERGE_STATUS: status, RUNNER_ENVIRONMENT: 'self-hosted' },
+      env: { PATH: `${join(root, 'bin')}:${dirname(process.execPath)}:${search.stdout.trim()}`, ROOT_UNDER_TEST: root, MERGE_STATUS: status, RUNNER_ENVIRONMENT: 'self-hosted' },
     });
     const log = () => readFileSync(join(root, 'docker.log'), 'utf8').trim().split('\n');
 
