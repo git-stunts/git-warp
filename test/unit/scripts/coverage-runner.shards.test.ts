@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
@@ -43,6 +43,7 @@ function run(root: string, ...args: string[]) {
 }
 
 function mergeThroughShell(root: string, inputs: 'local' | 'copy' = 'local') {
+  git(root, 'init', '-q');
   const scripts = join(root, 'scripts');
   mkdirSync(scripts);
   copyFileSync(resolve('scripts/run-coverage-merge.sh'), join(scripts, 'run-coverage-merge.sh'));
@@ -70,6 +71,77 @@ exec "$@"
     cwd: root, encoding: 'utf8', timeout: RUN_TIMEOUT,
   });
   return { status: result.status, output: result.stdout + result.stderr };
+}
+
+function git(root: string, ...args: string[]): void {
+  execFileSync('git', args, { cwd: root, timeout: RUN_TIMEOUT });
+}
+
+function mergeTransport() {
+  const root = fixture();
+  const scripts = join(root, 'scripts');
+  mkdirSync(scripts);
+  for (const script of ['run-coverage-merge.sh', 'RunDockerTestContainer.sh']) {
+    copyFileSync(resolve('scripts', script), join(scripts, script));
+  }
+  // The outer test already runs inside Docker. Force the test launcher to exercise
+  // the actual host orchestrator with the controlled Docker transport below.
+  writeFileSync(join(scripts, 'run-in-docker.sh'), `set -euo pipefail
+entries=(none)
+while [[ "$1" == --import-file ]]; do entries+=("input:$2"); shift 2; done
+[[ "$1" == --export-directory && "$2" == coverage && "$3" == -- ]]
+shift 3
+entries+=(directory:coverage)
+exec bash scripts/RunDockerTestContainer.sh 0 0 "\${#entries[@]}" "\${entries[@]}" -- "$@"
+`);
+  for (const directory of ['bin', 'container', 'coverage-shards']) mkdirSync(join(root, directory));
+  for (const shard of ['1', '2']) writeFileSync(join(root, `coverage-shards/blob-${shard}-2.json`), shard);
+  writeFileSync(join(root, 'bin/docker'), `#!/usr/bin/env bash
+set -euo pipefail
+echo "$*" >> "$ROOT_UNDER_TEST/docker.log"
+case "$1" in
+create) echo merge-container ;;
+image) exit 0 ;;
+run)
+  [[ "$*" != *--mount* && "$*" != *--volume* ]]
+  echo merge-container ;;
+cp)
+  if [[ "$2" == *:/app/coverage ]]; then
+    cp -R "$ROOT_UNDER_TEST/container/coverage" "$3"
+  else
+    cp "$2" "$ROOT_UNDER_TEST/container/\${3#*:/app/}"
+  fi ;;
+exec)
+  case "$*" in
+    *' tar --no-same-owner '*) tar -C "$ROOT_UNDER_TEST/container" -xf - ;;
+    *' sh -euf -s'*) cat >/dev/null ;;
+    *' mkdir -p '*) mkdir -p "$ROOT_UNDER_TEST/container/\${5#/app/}" ;;
+    *' node scripts/RunCoverageTests.ts merge 2')
+      mkdir -p "$ROOT_UNDER_TEST/container/coverage"
+      printf 'merged' > "$ROOT_UNDER_TEST/container/coverage/report.txt"
+      if [[ "$PAYLOAD" == symlink ]]; then
+        ln -s report.txt "$ROOT_UNDER_TEST/container/coverage/link"
+      fi
+      exit "$MERGE_STATUS" ;;
+    *' tar -C /app -cf - coverage') tar -C "$ROOT_UNDER_TEST/container" -cf - coverage ;;
+    *) exit 92 ;;
+  esac ;;
+start|stop|rm) ;;
+*) exit 93 ;;
+esac
+`, { mode: 0o755 });
+  git(root, 'init', '-q');
+  git(root, 'add', 'src', 'test', 'package.json', 'vitest.config.ts', 'scripts');
+  const search = spawnSync('getconf', ['PATH'], { encoding: 'utf8', timeout: RUN_TIMEOUT });
+  expect(search.status, search.stderr).toBe(0);
+  const merge = (status: string, route: 'image' | '--installed-dependencies' = '--installed-dependencies',
+    payload: 'report' | 'symlink' = 'report', runnerEnvironment = 'self-hosted') => spawnSync('bash', ['scripts/run-coverage-merge.sh', '2', route], {
+    cwd: root, encoding: 'utf8', timeout: RUN_TIMEOUT,
+    env: { PATH: `${join(root, 'bin')}:${dirname(process.execPath)}:${search.stdout.trim()}`, ROOT_UNDER_TEST: root, MERGE_STATUS: status, PAYLOAD: payload, RUNNER_ENVIRONMENT: runnerEnvironment },
+  });
+  const log = () => readFileSync(join(root, 'docker.log'), 'utf8').trim().split('\n');
+
+  return { root, merge, log };
 }
 
 function shardAll(root: string): void {
@@ -118,34 +190,7 @@ describe('sharded coverage runs', () => {
   // the checked-out tree, its installed dependencies and the shard reports, all below /app as in the test image.
   // The `docker` of this test records each command, unpacks the copied tree and hands back the report.
   it('merges in a plain container without the test image, from the installed dependencies', () => {
-    const root = fixture();
-    const scripts = join(root, 'scripts');
-    mkdirSync(scripts);
-    copyFileSync(resolve('scripts/run-coverage-merge.sh'), join(scripts, 'run-coverage-merge.sh'));
-    for (const directory of ['bin', 'container', 'coverage-shards']) mkdirSync(join(root, directory));
-    for (const shard of ['1', '2']) writeFileSync(join(root, `coverage-shards/blob-${shard}-2.json`), shard);
-    writeFileSync(join(root, 'bin/docker'), `#!/usr/bin/env bash
-set -euo pipefail
-echo "$*" >> "$ROOT_UNDER_TEST/docker.log"
-case "$1" in
-  create) echo merge-container ;;
-  exec)
-    case "$2 $3" in
-      '--interactive merge-container') tar -C "$ROOT_UNDER_TEST/container" -xf - ;;
-      'merge-container node') mkdir "$ROOT_UNDER_TEST/container/coverage"; exit "$MERGE_STATUS" ;;
-      'merge-container tar') tar -C "$ROOT_UNDER_TEST/container" -cf - coverage ;;
-    esac ;;
-esac
-`, { mode: 0o755 });
-    spawnSync('git', ['init', '-q'], { cwd: root });
-    spawnSync('git', ['add', 'src', 'test', 'package.json', 'vitest.config.ts', 'scripts'], { cwd: root });
-    const search = spawnSync('getconf', ['PATH'], { encoding: 'utf8', timeout: RUN_TIMEOUT });
-    expect(search.status, search.stderr).toBe(0);
-    const merge = (status: string) => spawnSync('bash', ['scripts/run-coverage-merge.sh', '2', '--installed-dependencies'], {
-      cwd: root, encoding: 'utf8', timeout: RUN_TIMEOUT,
-      env: { PATH: `${join(root, 'bin')}:${dirname(process.execPath)}:${search.stdout.trim()}`, ROOT_UNDER_TEST: root, MERGE_STATUS: status, RUNNER_ENVIRONMENT: 'self-hosted' },
-    });
-    const log = () => readFileSync(join(root, 'docker.log'), 'utf8').trim().split('\n');
+    const { root, merge, log } = mergeTransport();
 
     const linked = merge('0');
     expect(linked.status).toBe(1);
@@ -160,20 +205,26 @@ esac
       'create --init --workdir /app node:22-slim sleep infinity',
       'start merge-container',
       'exec --interactive merge-container tar --no-same-owner -C /app -xf -',
+      'exec --interactive merge-container tar --no-same-owner -C /app -xf -',
       'exec merge-container node scripts/RunCoverageTests.ts merge 2',
-      'exec merge-container tar -C /app -cf - coverage',
-      'rm --force merge-container',
+      'stop --time 10 merge-container',
+      expect.stringContaining('cp merge-container:/app/coverage '),
+      'rm merge-container',
     ]);
     for (const path of ['src/value.ts', 'test/unit/one.test.ts', 'node_modules/dependency.js', 'coverage-shards/blob-2-2.json']) {
       expect(existsSync(join(root, 'container', path)), path).toBe(true);
     }
-    expect(existsSync(join(root, 'coverage'))).toBe(true);
+    expect(readFileSync(join(root, 'coverage/report.txt'), 'utf8')).toBe('merged');
     rmSync(join(root, 'container/coverage'), { recursive: true });
 
     // A failed merge fails the command, hands back no report and still removes the container.
     const failed = merge('1');
     expect(failed.status).toBe(1);
-    expect(log().slice(-2)).toEqual(['exec merge-container node scripts/RunCoverageTests.ts merge 2', 'rm --force merge-container']);
+    expect(log().slice(-3)).toEqual([
+      'exec merge-container node scripts/RunCoverageTests.ts merge 2',
+      'stop --time 10 merge-container',
+      'rm merge-container',
+    ]);
 
     // The archive of the test container replaces the host's node_modules, which then can hold less.
     mkdirSync(join(root, '.test-container'));
@@ -190,6 +241,92 @@ esac
       expect(existsSync(join(root, 'container', path)), path).toBe(true);
     }
   }, CASE_TIMEOUT);
+
+
+  it('exports the plain container report without stopping a GitHub-hosted job container', () => {
+    const { root, merge, log } = mergeTransport();
+    unlinkSync(join(root, 'node_modules'));
+    mkdirSync(join(root, 'node_modules'));
+
+    const result = merge('0', '--installed-dependencies', 'report', 'github-hosted');
+
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    expect(readFileSync(join(root, 'coverage/report.txt'), 'utf8')).toBe('merged');
+    expect(log().at(-1)).toContain('cp merge-container:/app/coverage ');
+    expect(log().filter(command => /^(?:stop|rm) /u.test(command))).toEqual([]);
+  });
+
+  describe.each(['image', '--installed-dependencies'] as const)('%s artifact guards', (route) => {
+    it.each([
+      ['tracked shard', (root: string) => git(root, 'add', 'coverage-shards/blob-2-2.json')],
+      ['tracked shard absent from the working tree', (root: string) => {
+        const path = 'coverage-shards/old.json';
+        writeFileSync(join(root, path), '{}');
+        git(root, 'add', path);
+        unlinkSync(join(root, path));
+      }],
+      ['symlinked shard', (root: string) => {
+        const blob = join(root, 'coverage-shards/blob-2-2.json');
+        unlinkSync(blob);
+        symlinkSync('../src/value.ts', blob);
+      }],
+      ['symlinked shard directory', (root: string) => {
+        rmSync(join(root, 'coverage-shards'), { recursive: true });
+        mkdirSync(join(root, 'linked-shards'));
+        symlinkSync('linked-shards', join(root, 'coverage-shards'));
+        for (const shard of ['1', '2']) writeFileSync(join(root, `linked-shards/blob-${shard}-2.json`), shard);
+      }],
+      ['tracked report directory', (root: string) => {
+        mkdirSync(join(root, 'coverage'));
+        writeFileSync(join(root, 'coverage/report.txt'), 'tracked');
+        git(root, 'add', 'coverage/report.txt');
+      }],
+      ['symlinked report directory', (root: string) => symlinkSync('src', join(root, 'coverage'))],
+    ])('refuses a %s before Docker starts', (name, configure) => {
+      const { root, merge } = mergeTransport();
+      unlinkSync(join(root, 'node_modules'));
+      mkdirSync(join(root, 'node_modules'));
+      configure(root);
+
+      const result = merge('0', route);
+
+      expect(result.status, name + result.stdout + result.stderr).toBe(1);
+      expect(result.stderr).toMatch(/Invalid or tracked Docker artifact|Refusing symlink/u);
+      expect(existsSync(join(root, 'docker.log'))).toBe(false);
+    });
+
+    it('refuses a symlinked ancestor of tracked source before Docker starts', () => {
+      const { root, merge } = mergeTransport();
+      unlinkSync(join(root, 'node_modules'));
+      mkdirSync(join(root, 'node_modules'));
+      rmSync(join(root, 'src'), { recursive: true });
+      symlinkSync('test/unit', join(root, 'src'));
+      writeFileSync(join(root, 'test/unit/value.ts'), 'untracked');
+
+      const result = merge('0', route);
+
+      expect(result.status, result.stdout + result.stderr).toBe(1);
+      expect(result.stderr).toContain('Refusing symlink ancestor in Docker context');
+      expect(existsSync(join(root, 'docker.log'))).toBe(false);
+    });
+
+    it.each(['payload', 'destination'] as const)('refuses links in the report %s before copying the report', (location) => {
+      const { root, merge, log } = mergeTransport();
+      unlinkSync(join(root, 'node_modules'));
+      mkdirSync(join(root, 'node_modules'));
+      mkdirSync(join(root, 'coverage'));
+      writeFileSync(join(root, 'coverage/report.txt'), 'original');
+      if (location === 'destination') symlinkSync('../src/value.ts', join(root, 'coverage/old-link'));
+
+      const result = merge('0', route, location === 'payload' ? 'symlink' : 'report');
+
+      expect(result.status, result.stdout + result.stderr).toBe(1);
+      expect(result.stderr).toContain(location === 'payload' ? 'Refusing symlink in Docker artifacts' : 'Refusing symlink in artifact destination');
+      expect(log()).toContainEqual(expect.stringContaining('node scripts/RunCoverageTests.ts merge 2'));
+      expect(readFileSync(join(root, 'coverage/report.txt'), 'utf8')).toBe('original');
+      expect(existsSync(join(root, 'coverage/link'))).toBe(false);
+    });
+  });
 
   it('refuses to merge an incomplete shard set', () => {
     const root = fixture();

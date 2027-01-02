@@ -2,6 +2,14 @@
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
+installed_dependencies=0
+remove_container=1
+if [[ "${1:-}" == --installed-dependencies ]]; then
+  installed_dependencies=1
+  shift
+  # GitHub removes a hosted runner with its job.
+  if [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]; then remove_container=0; fi
+fi
 source_history=$1
 update_ratchet=$2
 entry_count=$3
@@ -64,6 +72,7 @@ export_entry() {
 }
 cleanup() {
   status=$?
+  command_status=$status
   trap - EXIT
   trap '' INT TERM
   if [[ -n "$exec_pid" ]]; then
@@ -80,11 +89,13 @@ cleanup() {
     deps_lock=''
   fi
   if [[ "$created" == 1 ]]; then
-    docker stop --time 10 "$container" >/dev/null || {
+    if [[ "$remove_container" == 1 ]] && ! docker stop --time 10 "$container" >/dev/null; then
       echo 'Failed to stop Docker test container' >&2
       if [[ "$status" == 0 ]]; then status=1; fi
-    }
+    fi
     for entry in "${entries[@]}"; do
+      # A failed merge has no complete report to publish.
+      [[ "$installed_dependencies" == 0 || "$command_status" == 0 ]] || break
       [[ "$entry" == none ]] && continue
       [[ "$entry" == input:* ]] && continue
       export_entry "$entry" || {
@@ -110,10 +121,10 @@ cleanup() {
         if [[ "$status" == 0 ]]; then status=1; fi
       fi
     fi
-    docker rm "$container" >/dev/null || {
+    if [[ "$remove_container" == 1 ]] && ! docker rm "$container" >/dev/null; then
       echo 'Failed to remove Docker test container' >&2
       if [[ "$status" == 0 ]]; then status=1; fi
-    }
+    fi
   fi
   if [[ "$orchestration_started" == 1 ]]; then
     down=(down --timeout 10 --rmi local)
@@ -146,7 +157,6 @@ fi
 # The build context holds only Git-tracked paths (their working-tree content), so ignored
 # and untracked local files never enter the image, whatever .dockerignore or a local exclude says.
 context="$scratch/context"
-mkdir "$context"
 git -C "$ROOT" ls-files -z --cached > "$scratch/tracked-paths"
 while IFS= read -r -d '' path; do
   parent=$path
@@ -158,7 +168,56 @@ while IFS= read -r -d '' path; do
     fi
   done
   if [[ -e "$ROOT/$path" || -L "$ROOT/$path" ]]; then printf '%s\0' "$path"; fi
-done < "$scratch/tracked-paths" | tar -C "$ROOT" --null --no-recursion -T - -cf - | tar -C "$context" -xf -
+done < "$scratch/tracked-paths" > "$scratch/source-paths"
+
+# Both routes copy the same checked inventory. The test-image route also needs
+# a local build context, while the coverage merge can stream directly to /app.
+archive_source() {
+  tar -C "$ROOT" --null --no-recursion -T - -cf -
+}
+
+run_container_command() {
+  local status=0
+  "$@" <&0 &
+  exec_pid=$!
+  wait "$exec_pid" || status=$?
+  return "$status"
+}
+
+# The installed dependencies of a test container. CI restores this file from the Actions cache; its
+# key names each input of install_dependencies.
+DEPENDENCIES_ARCHIVE="$ROOT/.test-container/dependencies.tar.zst"
+
+if [[ "$installed_dependencies" == 1 ]]; then
+  [[ -s "$DEPENDENCIES_ARCHIVE" || -d "$ROOT/node_modules" && ! -L "$ROOT/node_modules" ]] || {
+    echo 'run-coverage-merge: --installed-dependencies needs the node_modules directory that npm ci made' >&2
+    exit 1
+  }
+  # Coverage blobs name each source by its path in the test image, so the tree goes to /app here too.
+  container=$(docker create --init --workdir /app node:22-slim sleep infinity)
+  created=1
+  docker start "$container" >/dev/null
+  if [[ -s "$DEPENDENCIES_ARCHIVE" ]]; then
+    zstd --decompress --stdout "$DEPENDENCIES_ARCHIVE" | docker exec --interactive "$container" tar --no-same-owner -C /app -xf -
+  else
+    tar -C "$ROOT" -cf - node_modules | docker exec --interactive "$container" tar --no-same-owner -C /app -xf -
+  fi
+  {
+    cat "$scratch/source-paths"
+    for entry in "${entries[@]}"; do
+      [[ "$entry" == input:* ]] || continue
+      path=${entry#*:}
+      validate_path "$path" && [[ -f "$ROOT/$path" ]] || exit 1
+      printf '%s\0' "$path"
+    done
+  } | archive_source | docker exec --interactive "$container" tar --no-same-owner -C /app -xf -
+  echo 'run-coverage-merge: the container holds the tree, its dependencies and the shard reports'
+  run_container_command docker exec "$container" "$@"
+  exit
+fi
+
+mkdir "$context"
+archive_source < "$scratch/source-paths" | tar -C "$context" -xf -
 export GIT_WARP_DOCKER_CONTEXT="$context"
 
 DEPS_FILES=(
@@ -251,10 +310,6 @@ commit_source() {
     rm -f "$found"
 EOF
 }
-
-# The installed dependencies of a test container. CI restores this file from the Actions cache; its
-# key names each input of install_dependencies.
-DEPENDENCIES_ARCHIVE="$ROOT/.test-container/dependencies.tar.zst"
 
 # Installs and builds in the volume that becomes /app of the test container. This needs only
 # Node.js, so it does not wait for the image with the system tools.
@@ -377,8 +432,4 @@ for entry in "${entries[@]}"; do
   docker exec "$container" mkdir -p "/app/$(dirname "$path")"
   docker cp "$ROOT/$path" "$container:/app/$path"
 done
-exec_status=0
-docker exec --interactive "$container" bash scripts/run-in-docker.sh "$@" <&0 &
-exec_pid=$!
-wait "$exec_pid" || exec_status=$?
-exit "$exec_status"
+run_container_command docker exec --interactive "$container" bash scripts/run-in-docker.sh "$@"
