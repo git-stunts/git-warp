@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# COPY-only fixed-memory witness for the selection plane (#816 S1 liveness, S2 edge indexes).
+# COPY-only fixed-memory witness for the selection plane (#816 S1 to S4).
 # Folds a small and a four-times-larger generated history into a real Git record
-# trie, each in a container capped at 384 MiB with a 128 MiB old space, and
-# reports the peak staged records and the peak RSS of both runs. The image is
+# trie, each in a container capped at 384 MiB with a 128 MiB old space, and pages
+# through node and edge selections that few and most elements match. It reports the
+# peak staged records and the peak RSS of both runs. The image is
 # built from the committed tree of HEAD only, and a dirty working tree is
 # refused, so the evidence names exactly the commit it measured.
 set -euo pipefail

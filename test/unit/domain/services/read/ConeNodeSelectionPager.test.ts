@@ -134,8 +134,12 @@ describe('ConeSelectionPager over nodes: opens only what the selection needs (#8
     { name: 'two sparse keys', criteria: { properties: ['sparse', 'other'] }, ids: [150], blocks: 3, dots: 1 },
     { name: 'a key and content', criteria: { properties: ['sparse'], content: true }, ids: [299], blocks: 3, dots: 1 },
     { name: 'content alone', criteria: { content: true }, ids: [299], blocks: 2, dots: 1 },
+    { name: 'a key on every node', criteria: { properties: ['dense'] }, ids: positions.filter((position) => position !== 8), blocks: 2, dots: 6 },
     { name: 'a key that every node cleared', criteria: { properties: ['cleared', 'dense'] }, ids: [], blocks: 1, dots: 0 },
+    { name: 'a key that every node cleared, alone', criteria: { properties: ['cleared'] }, ids: [], blocks: 1, dots: 0 },
     { name: 'a key that no node has', criteria: { properties: ['absent', 'dense'] }, ids: [], blocks: 1, dots: 0 },
+    { name: 'a key that no node has, alone', criteria: { properties: ['absent'] }, ids: [], blocks: 1, dots: 0 },
+    // A step takes up to 64 adds and reads their address pages, so the 299 adds of `dense` take 5 steps, and one step reads two pages.
   ])('$name reads $blocks blocks and $dots address pages, and only the records of its nodes', async ({ criteria, ids, blocks, dots }) => {
     const fixture = await nodes();
     const opened = watch(fixture, ids.map(id));
@@ -171,8 +175,12 @@ describe('ConeSelectionPager over nodes: opens only what the selection needs (#8
       return [nodeAdd(subject, writer, counter), set(subject, 'title'), ...(counter === 1_024 ? [] : [set(subject, 'owner')])];
     })] as const));
     const expected = ['w1', 'w2'].flatMap((writer) => counters.filter((counter) => counter !== 1_024).map((counter) => `${writer}-${String(counter)}`));
-    watch(fixture, expected);
+    const opened = watch(fixture, expected);
     const pager = pagerOf(fixture, { properties: ['title', 'owner'] });
+    // One page over 4 chunks opens the records of the 8 selected nodes and the address pages of their adds, and no other.
+    // Selection: 2 roots, then `owner`, `title` and `live` at each of the 8 positions with a member, and `owner` alone at the 2 of add 1,024.
+    expect((await page(pager)).ids).toEqual(expected);
+    expect([count(opened, 'selection'), count(opened, 'dot'), count(opened, 'node'), opened.length]).toEqual([2 + 8 * 3 + 2, 8, 8, 44]);
     for (const size of [1, 3, 8, 9]) {
       expect((await pages(pager, size)).flat(), `page size ${String(size)}`).toEqual(expected);
     }
